@@ -956,7 +956,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         setTimeout(() => {
           if (sensorOn && !activeSensorSource) {
             const extra = sensorErrMsg ? (' (' + sensorErrMsg + ')') : '';
-            showToast('未收到感測器訊號' + extra + '，請檢查系統感測器權限', 3800);
+            showToast(sensorErrMsg === 'NotAllowedError' ? 'Chrome 封鎖了動作感測器：請到 Chrome 設定 → 網站設定 → 動作感測器開啟' : ('未收到感測器訊號' + extra + '，請確認感測器權限'), 4600);
           }
         }, 2000);
       }
