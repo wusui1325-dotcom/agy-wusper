@@ -147,7 +147,7 @@ async function handleProxy(request, origin, ctx) {
 
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v7?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v8?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -189,7 +189,8 @@ async function handleProxy(request, origin, ctx) {
     rawHtml = `${rawHtml}<body></body>`;
   }
 
-  // Note: Uncloak :not(:defined) Web Components (used by Microsoft, etc.) so stripped-JS pages still render fully!
+  // Universal uncloaking CSS: reveals Web Components (:not(:defined)), Vue/Alpine/Angular cloaks,
+  // and scroll-reveal animations (AOS/GSAP/Framer) that normally wait for stripped JS to show!
   const lockCss = `<style id="__agy_lock_css">
     html, body {
       overflow: hidden !important;
@@ -199,7 +200,9 @@ async function handleProxy(request, origin, ctx) {
       -webkit-user-select: none !important;
       touch-action: none !important;
     }
-    :not(:defined) {
+    :not(:defined),
+    [v-cloak], [x-cloak], .ng-cloak,
+    [data-aos], [data-reveal], [data-animate], [data-scroll] {
       visibility: visible !important;
       opacity: 1 !important;
     }
@@ -210,7 +213,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=7"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=8"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -219,6 +222,12 @@ async function handleProxy(request, origin, ctx) {
     .on('script', {
       element(el) {
         el.remove();
+      }
+    })
+    // Unwrap <noscript> so JS-heavy sites' fallback images & HTML actually render!
+    .on('noscript', {
+      element(el) {
+        el.removeAndKeepContent();
       }
     })
     .on('base', {
@@ -248,8 +257,12 @@ async function handleProxy(request, origin, ctx) {
     })
     .on('img', {
       element(el) {
-        const dataSrc = el.getAttribute('data-src') || el.getAttribute('data-original') || el.getAttribute('data-lazy-src');
-        if (dataSrc && (!el.getAttribute('src') || el.getAttribute('src').startsWith('data:image/gif'))) {
+        const dataSrc =
+          el.getAttribute('data-src') ||
+          el.getAttribute('data-original') ||
+          el.getAttribute('data-lazy-src') ||
+          el.getAttribute('data-url');
+        if (dataSrc && (!el.getAttribute('src') || el.getAttribute('src').startsWith('data:image/'))) {
           el.setAttribute('src', dataSrc);
         }
         el.removeAttribute('loading');
@@ -354,7 +367,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 7 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 8 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
