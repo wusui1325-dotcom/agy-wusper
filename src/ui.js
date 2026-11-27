@@ -1,0 +1,806 @@
+export const MAIN_HTML = String.raw`<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AGY — Anti-Gravity Web</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='16' fill='%230a0a0a'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='%23ffffff' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg: #ffffff;
+      --surface: #f4f4f5;
+      --ink: #0a0a0a;
+      --muted: #71717a;
+      --border: #e4e4e7;
+      --border-strong: #0a0a0a;
+      --radius-pill: 9999px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Noto Sans TC", "PingFang TC", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ===== Landing Screen: Pure Minimal Monochrome Capsule + Confirm Button ===== */
+    #landing {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+      transition: opacity 0.38s var(--ease), transform 0.38s var(--ease);
+      z-index: 20;
+    }
+
+    #landing.hidden {
+      opacity: 0;
+      transform: scale(0.96);
+      pointer-events: none;
+    }
+
+    .capsule-form {
+      width: 100%;
+      max-width: 660px;
+      height: 68px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 8px 8px 22px;
+      background: var(--bg);
+      border: 1.75px solid var(--border-strong);
+      border-radius: var(--radius-pill);
+      transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease), border-color 0.2s ease;
+    }
+
+    .capsule-form:focus-within {
+      transform: translateY(-1px);
+      box-shadow: 0 0 0 4px rgba(10, 10, 10, 0.08);
+    }
+
+    .capsule-icon {
+      flex-shrink: 0;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.72;
+    }
+
+    .capsule-input {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--ink);
+      font-size: 17px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+    }
+
+    .capsule-input::placeholder {
+      color: var(--muted);
+      font-weight: 400;
+    }
+
+    .capsule-submit {
+      flex-shrink: 0;
+      height: 52px;
+      padding: 0 26px;
+      border: 1.5px solid var(--ink);
+      border-radius: var(--radius-pill);
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: background 0.2s var(--ease), color 0.2s var(--ease), transform 0.16s var(--ease);
+    }
+
+    .capsule-submit:hover {
+      background: #27272a;
+      border-color: #27272a;
+    }
+
+    .capsule-submit:active {
+      transform: scale(0.96);
+    }
+
+    .capsule-submit:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    /* ===== Loading Overlay ===== */
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.92);
+      z-index: 35;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.24s var(--ease);
+    }
+
+    #loading.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .loading-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 24px;
+      border-radius: var(--radius-pill);
+      border: 1.5px solid var(--ink);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .spin {
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* ===== Quirky Not-Found Error Overlay ===== */
+    #error-view {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(255, 255, 255, 0.96);
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s var(--ease);
+    }
+
+    #error-view.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .error-card {
+      width: 100%;
+      max-width: 480px;
+      padding: 32px 28px;
+      border: 1.75px solid var(--ink);
+      border-radius: 32px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 16px;
+    }
+
+    .error-badge {
+      width: 56px;
+      height: 56px;
+      border-radius: var(--radius-pill);
+      background: var(--ink);
+      color: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .error-title {
+      font-size: 19px;
+      font-weight: 700;
+      line-height: 1.45;
+      color: var(--ink);
+    }
+
+    .error-sub {
+      font-size: 13px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      word-break: break-all;
+      max-width: 100%;
+    }
+
+    .error-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .btn-mono {
+      height: 44px;
+      padding: 0 20px;
+      border-radius: var(--radius-pill);
+      border: 1.5px solid var(--ink);
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: transform 0.16s var(--ease), background 0.18s ease, color 0.18s ease;
+      text-decoration: none;
+    }
+
+    .btn-mono:hover {
+      background: #27272a;
+    }
+
+    .btn-mono:active {
+      transform: scale(0.96);
+    }
+
+    .btn-mono.outline {
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    .btn-mono.outline:hover {
+      background: var(--surface);
+    }
+
+    /* ===== Embedded Target Site Stage ===== */
+    #stage-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: var(--surface);
+      z-index: 10;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s var(--ease);
+    }
+
+    #stage-wrap.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    #stage-frame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+      background: #ffffff;
+    }
+
+    /* ===== Floating Monochrome Streamlined Dock (Only shown after entering site) ===== */
+    #dock {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translate(-50%, -24px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1.5px solid var(--ink);
+      border-radius: var(--radius-pill);
+      transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+      max-width: calc(100vw - 24px);
+    }
+
+    #dock.visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+      pointer-events: auto;
+    }
+
+    .dock-btn {
+      height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-pill);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.16s ease, color 0.16s ease, transform 0.14s var(--ease);
+      text-decoration: none;
+    }
+
+    .dock-btn:hover {
+      background: var(--surface);
+    }
+
+    .dock-btn:active {
+      transform: scale(0.95);
+    }
+
+    .dock-btn.solid {
+      background: var(--ink);
+      color: var(--bg);
+    }
+
+    .dock-btn.solid:hover {
+      background: #27272a;
+    }
+
+    .dock-btn.icon-only {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .dock-domain {
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+
+    .dock-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    #dir-arrow {
+      transition: transform 0.28s var(--ease);
+    }
+
+    /* ===== Auto-fading Bottom Control Hint Pill ===== */
+    #hint-pill {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translate(-50%, 16px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 45;
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 18px;
+      border-radius: var(--radius-pill);
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
+    }
+
+    #hint-pill.visible {
+      opacity: 0.92;
+      transform: translate(-50%, 0);
+    }
+
+    .hint-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    @media (max-width: 600px) {
+      .capsule-form {
+        height: 60px;
+        padding: 6px 6px 6px 16px;
+      }
+      .capsule-input {
+        font-size: 15px;
+      }
+      .capsule-submit {
+        height: 46px;
+        padding: 0 18px;
+        font-size: 14px;
+      }
+      .dock-domain {
+        max-width: 100px;
+      }
+      .hide-sm {
+        display: none;
+      }
+      #hint-pill {
+        font-size: 11.5px;
+        padding: 9px 14px;
+        gap: 10px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Landing Screen: Strictly ONLY Big Capsule Input + Confirm Button -->
+  <main id="landing">
+    <form id="url-form" class="capsule-form" autocomplete="off" novalidate>
+      <span class="capsule-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+          <path d="M2 12h20"/>
+        </svg>
+      </span>
+      <input
+        id="url-input"
+        class="capsule-input"
+        type="text"
+        inputmode="url"
+        spellcheck="false"
+        placeholder="輸入網址，例如 example.com"
+        aria-label="網址輸入框"
+        autofocus
+      />
+      <button id="submit-btn" class="capsule-submit" type="submit">
+        <span>確定</span>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12h14"/>
+          <path d="m12 5 7 7-7 7"/>
+        </svg>
+      </button>
+    </form>
+  </main>
+
+  <!-- Loading Pill -->
+  <div id="loading" aria-live="polite">
+    <div class="loading-pill">
+      <svg class="spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+      </svg>
+      <span id="loading-text">正在擷取目標重力場...</span>
+    </div>
+  </div>
+
+  <!-- Quirky Error Overlay -->
+  <section id="error-view" role="alert">
+    <div class="error-card">
+      <div class="error-badge" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="m15 9-6 6"/>
+          <path d="m9 9 6 6"/>
+        </svg>
+      </div>
+      <h2 id="error-title" class="error-title">找不到這個網站！</h2>
+      <p id="error-sub" class="error-sub"></p>
+      <div class="error-actions">
+        <button id="error-back-btn" class="btn-mono" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m12 19-7-7 7-7"/>
+            <path d="M19 12H5"/>
+          </svg>
+          <span>換個網址</span>
+        </button>
+        <button id="error-retry-btn" class="btn-mono outline" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+          </svg>
+          <span>再試一次</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Target Website Stage -->
+  <div id="stage-wrap">
+    <iframe
+      id="stage-frame"
+      sandbox="allow-scripts allow-same-origin"
+      referrerpolicy="no-referrer"
+      title="AGY Gravity Stage"
+    ></iframe>
+  </div>
+
+  <!-- Floating Streamlined Monochrome Control Dock -->
+  <nav id="dock" aria-label="重力控制台">
+    <button id="dock-home" class="dock-btn icon-only" type="button" title="返回首頁">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m12 19-7-7 7-7"/>
+        <path d="M19 12H5"/>
+      </svg>
+    </button>
+    <div class="dock-divider"></div>
+    <button id="dock-url" class="dock-btn" type="button" title="切換網址">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/>
+        <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+        <path d="M2 12h20"/>
+      </svg>
+      <span id="dock-domain" class="dock-domain">example.com</span>
+    </button>
+    <div class="dock-divider"></div>
+    <button id="dock-flip" class="dock-btn solid" type="button" title="點擊隨機翻轉重力">
+      <svg id="dir-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5v14"/>
+        <path d="m19 12-7 7-7-7"/>
+      </svg>
+      <span id="dir-text" class="hide-sm">向下</span>
+    </button>
+    <button id="dock-reset" class="dock-btn icon-only" type="button" title="重新掉落">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+        <path d="M3 3v5h5"/>
+      </svg>
+    </button>
+    <a class="dock-btn icon-only" href="https://github.com/wusui1325-dotcom/agy-wusper" target="_blank" rel="noopener noreferrer" title="GitHub 開源庫">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
+        <path d="M9 18c-4.51 2-5-2-7-2"/>
+      </svg>
+    </a>
+  </nav>
+
+  <!-- Brief Control Hint -->
+  <div id="hint-pill" aria-hidden="true">
+    <span class="hint-item">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>
+      </svg>
+      點擊畫面：四向隨機重力
+    </span>
+    <span>·</span>
+    <span class="hint-item">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>
+      </svg>
+      拖動畫面：黑洞重力中心
+    </span>
+  </div>
+
+  <script>
+    (function () {
+      const landing = document.getElementById('landing');
+      const form = document.getElementById('url-form');
+      const input = document.getElementById('url-input');
+      const submitBtn = document.getElementById('submit-btn');
+      const loading = document.getElementById('loading');
+      const loadingText = document.getElementById('loading-text');
+      const errorView = document.getElementById('error-view');
+      const errorTitle = document.getElementById('error-title');
+      const errorSub = document.getElementById('error-sub');
+      const errorBackBtn = document.getElementById('error-back-btn');
+      const errorRetryBtn = document.getElementById('error-retry-btn');
+      const stageWrap = document.getElementById('stage-wrap');
+      const stageFrame = document.getElementById('stage-frame');
+      const dock = document.getElementById('dock');
+      const dockHome = document.getElementById('dock-home');
+      const dockUrl = document.getElementById('dock-url');
+      const dockDomain = document.getElementById('dock-domain');
+      const dockFlip = document.getElementById('dock-flip');
+      const dockReset = document.getElementById('dock-reset');
+      const dirArrow = document.getElementById('dir-arrow');
+      const dirText = document.getElementById('dir-text');
+      const hintPill = document.getElementById('hint-pill');
+
+      const QUIRKY_NOT_FOUND = [
+        '重力雷達掃描完畢：這個網站疑似被黑洞吸走了，連個 <div> 都沒剩。',
+        '404 物理法則失效：我們派牛頓去找這個網址，結果他也迷路了。',
+        '找不到這個網站！它可能已經加速到第二宇宙速度，逃離網際網路了。',
+        'DNS 雙手一攤表示查無此站，要不要檢查一下是不是手滑多打了神秘咒語？',
+        '目標伺服器已進入平行宇宙，目前無法對它施加任何萬有引力。',
+        '這個網址空空如也——連空氣阻力都抓不到半個位元組！'
+      ];
+
+      const QUIRKY_INVALID = [
+        '這串字看起來不像網址，比較像貓咪從鍵盤上優雅走過留下的傑作。',
+        '請給我一個真正的網址（像 example.com），我沒辦法對純空氣施加重力！',
+        '重力引擎一臉困惑：這不是合法網址，牛頓看了都搖頭。'
+      ];
+
+      const QUIRKY_SELF = [
+        '禁止套娃！你想在重力場裡打開重力場，讓宇宙發生遞迴崩潰嗎？'
+      ];
+
+      let currentUrl = '';
+      let hintTimer = null;
+
+      function pick(arr) {
+        return arr[Math.floor(Math.random() * arr.length)];
+      }
+
+      function normalizeUrl(raw) {
+        const trimmed = (raw || '').trim();
+        if (!trimmed) return null;
+        if (/\s/.test(trimmed)) return null;
+        let candidate = trimmed;
+        if (!/^https?:\/\//i.test(candidate)) {
+          candidate = 'https://' + candidate;
+        }
+        try {
+          const u = new URL(candidate);
+          if (!u.hostname || !u.hostname.includes('.')) return null;
+          return u.href;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function showError(msg, detail) {
+        loading.classList.remove('visible');
+        errorTitle.textContent = msg;
+        errorSub.textContent = detail || '';
+        errorView.classList.add('visible');
+      }
+
+      function hideError() {
+        errorView.classList.remove('visible');
+      }
+
+      function goHome() {
+        hideError();
+        loading.classList.remove('visible');
+        dock.classList.remove('visible');
+        hintPill.classList.remove('visible');
+        stageWrap.classList.remove('active');
+        stageFrame.srcdoc = '';
+        landing.classList.remove('hidden');
+        try {
+          history.replaceState(null, '', '/');
+        } catch (_) {}
+        setTimeout(() => {
+          input.focus();
+          input.select();
+        }, 120);
+      }
+
+      function showHint() {
+        clearTimeout(hintTimer);
+        hintPill.classList.add('visible');
+        hintTimer = setTimeout(() => {
+          hintPill.classList.remove('visible');
+        }, 4200);
+      }
+
+      async function loadSite(rawInput) {
+        hideError();
+        const url = normalizeUrl(rawInput);
+        if (!url) {
+          showError(pick(QUIRKY_INVALID), rawInput ? ('輸入內容：' + rawInput) : '請輸入有效網址');
+          return;
+        }
+
+        const parsed = new URL(url);
+        if (parsed.hostname === location.hostname) {
+          showError(pick(QUIRKY_SELF), parsed.hostname);
+          return;
+        }
+
+        currentUrl = url;
+        submitBtn.disabled = true;
+        loadingText.textContent = '正在擷取 ' + parsed.hostname + ' ...';
+        loading.classList.add('visible');
+
+        try {
+          const res = await fetch('/api/proxy?url=' + encodeURIComponent(url), {
+            headers: { 'X-Agy-Client': '1' }
+          });
+
+          const ct = res.headers.get('content-type') || '';
+          if (!res.ok || ct.includes('application/json')) {
+            let errDetail = 'HTTP ' + res.status;
+            let customMsg = null;
+            try {
+              const data = await res.json();
+              if (data.detail) errDetail = data.detail;
+              if (data.code === 'SELF_LOOP') customMsg = pick(QUIRKY_SELF);
+            } catch (_) {}
+            showError(customMsg || pick(QUIRKY_NOT_FOUND), parsed.hostname + ' · ' + errDetail);
+            return;
+          }
+
+          const html = await res.text();
+          const finalUrl = res.headers.get('X-Agy-Final-Url') || url;
+          let finalHost = parsed.hostname;
+          try { finalHost = new URL(finalUrl).hostname; } catch (_) {}
+
+          dockDomain.textContent = finalHost;
+          dirArrow.style.transform = 'rotate(0deg)';
+          dirText.textContent = '向下';
+
+          stageFrame.srcdoc = html;
+          landing.classList.add('hidden');
+          stageWrap.classList.add('active');
+          dock.classList.add('visible');
+          loading.classList.remove('visible');
+
+          try {
+            history.replaceState(null, '', '/?url=' + encodeURIComponent(url));
+          } catch (_) {}
+
+          showHint();
+        } catch (err) {
+          showError(pick(QUIRKY_NOT_FOUND), parsed.hostname + ' · 連線中斷');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        loadSite(input.value);
+      });
+
+      errorBackBtn.addEventListener('click', goHome);
+      errorRetryBtn.addEventListener('click', function () {
+        if (currentUrl) loadSite(currentUrl);
+        else goHome();
+      });
+
+      dockHome.addEventListener('click', goHome);
+      dockUrl.addEventListener('click', goHome);
+      dockReset.addEventListener('click', function () {
+        if (currentUrl) loadSite(currentUrl);
+      });
+      dockFlip.addEventListener('click', function () {
+        try {
+          stageFrame.contentWindow.postMessage({ type: 'agy:flip' }, '*');
+        } catch (_) {}
+      });
+
+      // Sync gravity HUD state from iframe physics engine
+      const ROT_MAP = { down: 0, left: 90, up: 180, right: 270 };
+      window.addEventListener('message', function (e) {
+        if (!e.data || typeof e.data !== 'object') return;
+        if (e.data.type === 'agy:gravity') {
+          const deg = ROT_MAP[e.data.dir] || 0;
+          dirArrow.style.transform = 'rotate(' + deg + 'deg)';
+          dirText.textContent = e.data.label || '重力';
+        } else if (e.data.type === 'agy:attractor') {
+          if (e.data.active) {
+            dirText.textContent = '吸引中';
+          }
+        }
+      });
+
+      // Support direct /?url=... shareable entry without 301 redirect
+      const params = new URLSearchParams(location.search);
+      const initialUrl = params.get('url');
+      if (initialUrl) {
+        input.value = initialUrl;
+        loadSite(initialUrl);
+      }
+    })();
+  </script>
+</body>
+</html>
+`;
