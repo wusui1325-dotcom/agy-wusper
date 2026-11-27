@@ -147,7 +147,7 @@ async function handleProxy(request, origin, ctx) {
 
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v5?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v6?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -205,7 +205,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=5"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=6"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -326,7 +326,8 @@ export default {
         status: 200,
         headers: {
           'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-cache'
+          'cache-control': 'no-cache',
+          'permissions-policy': 'accelerometer=(self), gyroscope=(self), magnetometer=(self)'
         }
       });
     }
@@ -350,7 +351,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 5 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 6 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
