@@ -403,85 +403,120 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       collectPass(MAX_SCAN_Y, TARGET_MIN_ITEMS, false);
     }
 
-    // Fallback Rescue Pass: for Web-Component / cloaked sites (like Microsoft) where CSS hides elements
-    // inside unmounted shadow roots or display:none containers, extract real headings/links/images into clean cards!
-    if (foregroundItems.length < 12) {
-      const rescueCandidates = Array.from(document.body.querySelectorAll('h1, h2, h3, p, a, button, img'));
+    // Universal Rescue Pass 1: Works for ANY Web-Component / cloaked / SSR-hidden site (Microsoft, Adobe, etc.)
+    function addRescueChip(txt, isHeading, isBtn) {
+      const chip = document.createElement('div');
+      chip.textContent = txt;
+      const w = Math.min(vw * 0.52, Math.max(82, txt.length * (isHeading ? 12 : 8.5) + 30));
+      const h = isHeading ? 44 : 36;
+      foregroundItems.push({
+        el: chip,
+        snap: {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingTop: '6px',
+          paddingBottom: '6px',
+          paddingLeft: '14px',
+          paddingRight: '14px',
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif',
+          fontSize: isHeading ? '15px' : '13px',
+          fontWeight: isHeading ? '700' : '600',
+          color: isBtn ? '#ffffff' : '#0a0a0a',
+          backgroundColor: isBtn ? '#0a0a0a' : '#ffffff',
+          borderTop: '1.5px solid #0a0a0a',
+          borderRight: '1.5px solid #0a0a0a',
+          borderBottom: '1.5px solid #0a0a0a',
+          borderLeft: '1.5px solid #0a0a0a',
+          borderRadius: isBtn ? '9999px' : '12px',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          opacity: '1',
+          rect: { left: 20, top: vh + 20, width: w, height: h }
+        },
+        zIndex: 25,
+        isMedia: false,
+        fromBelow: true
+      });
+    }
+
+    function addRescueImg(src, alt, natW, natH) {
+      if (!src || src.startsWith('data:image/gif') || seenImgSrc.has(src)) return;
+      seenImgSrc.add(src);
+      const card = document.createElement('img');
+      card.src = src;
+      card.alt = alt || '';
+      const aspect = Math.max(0.65, Math.min(1.85, (natW || 240) / Math.max(1, natH || 150)));
+      const w = Math.min(vw * 0.44, 220);
+      const h = w / aspect;
+      foregroundItems.push({
+        el: card,
+        snap: {
+          objectFit: 'cover',
+          borderRadius: '14px',
+          boxShadow: '0 4px 14px rgba(0,0,0,0.12)',
+          opacity: '1',
+          rect: { left: 20, top: vh + 20, width: w, height: h }
+        },
+        zIndex: 14,
+        isMedia: true,
+        fromBelow: true
+      });
+    }
+
+    if (foregroundItems.length < 14) {
+      const seenText = new Set();
+      const rescueCandidates = Array.from(document.body.querySelectorAll('h1, h2, h3, h4, p, a, button, img'));
       for (const el of rescueCandidates) {
-        if (foregroundItems.length >= 36) break;
+        if (foregroundItems.length >= 38) break;
         if (chosenSet.has(el) || hasChosenAncestor(el)) continue;
 
         if (el.tagName === 'IMG') {
           const src = el.currentSrc || el.getAttribute('src') || '';
-          if (!src || src.startsWith('data:image/gif') || seenImgSrc.has(src)) continue;
           if (el.complete && el.naturalWidth < 16) continue;
-          seenImgSrc.add(src);
           chosenSet.add(el);
-          const card = document.createElement('img');
-          card.src = src;
-          card.alt = el.alt || '';
-          const natW = el.naturalWidth || 240;
-          const natH = el.naturalHeight || 150;
-          const aspect = Math.max(0.65, Math.min(1.85, natW / Math.max(1, natH)));
-          const w = Math.min(vw * 0.44, 220);
-          const h = w / aspect;
-          foregroundItems.push({
-            el: card,
-            snap: {
-              objectFit: 'cover',
-              borderRadius: '14px',
-              boxShadow: '0 4px 14px rgba(0,0,0,0.12)',
-              opacity: '1',
-              rect: { left: 20, top: vh + 20, width: w, height: h }
-            },
-            zIndex: 14,
-            isMedia: true,
-            fromBelow: true
-          });
+          addRescueImg(src, el.alt, el.naturalWidth, el.naturalHeight);
           continue;
         }
 
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!txt || txt.length < 2 || txt.length > 90) continue;
-        if (/^(trace id|skip to|javascript)/i.test(txt)) continue;
+        if (!txt || txt.length < 2 || txt.length > 85) continue;
+        if (/^(trace id|skip to|javascript|function\s*\()/i.test(txt)) continue;
+        if (seenText.has(txt)) continue;
+        seenText.add(txt);
         chosenSet.add(el);
 
-        const chip = document.createElement('div');
-        chip.textContent = txt;
-        const isHeading = /^H[1-3]$/.test(el.tagName);
-        const isBtn = el.tagName === 'BUTTON' || el.tagName === 'A';
-        const w = Math.min(vw * 0.48, Math.max(76, txt.length * (isHeading ? 11 : 8) + 28));
-        const h = isHeading ? 44 : 36;
-        foregroundItems.push({
-          el: chip,
-          snap: {
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            paddingTop: '6px',
-            paddingBottom: '6px',
-            paddingLeft: '14px',
-            paddingRight: '14px',
-            fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
-            fontSize: isHeading ? '15px' : '13px',
-            fontWeight: isHeading ? '700' : '600',
-            color: isBtn ? '#ffffff' : '#0a0a0a',
-            backgroundColor: isBtn ? '#0a0a0a' : '#ffffff',
-            borderTop: '1.5px solid #0a0a0a',
-            borderRight: '1.5px solid #0a0a0a',
-            borderBottom: '1.5px solid #0a0a0a',
-            borderLeft: '1.5px solid #0a0a0a',
-            borderRadius: isBtn ? '9999px' : '12px',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            opacity: '1',
-            rect: { left: 20, top: vh + 20, width: w, height: h }
-          },
-          zIndex: 25,
-          isMedia: false,
-          fromBelow: true
-        });
+        addRescueChip(txt, /^H[1-4]$/.test(el.tagName), el.tagName === 'BUTTON' || el.tagName === 'A');
+      }
+    }
+
+    // Universal Rescue Pass 2: Pure Client-Side SPAs (React/Vue shells with empty <body>)
+    // Synthesize real falling cards from page <title>, OpenGraph metadata, and favicon/og:image!
+    if (foregroundItems.length < 6) {
+      const getMeta = (sel) => {
+        const m = document.querySelector(sel);
+        return m ? (m.getAttribute('content') || '').trim() : '';
+      };
+      const ogImg = getMeta('meta[property="og:image"]') || getMeta('meta[name="twitter:image"]');
+      if (ogImg) addRescueImg(ogImg, 'preview', 260, 160);
+
+      const iconLink = document.querySelector('link[rel*="apple-touch-icon"], link[rel*="icon"]');
+      if (iconLink && iconLink.getAttribute('href')) {
+        addRescueImg(iconLink.getAttribute('href'), 'icon', 80, 80);
+      }
+
+      const title = (document.title || '').trim();
+      const ogTitle = getMeta('meta[property="og:title"]');
+      const desc = getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]');
+      const siteName = getMeta('meta[property="og:site_name"]');
+
+      if (siteName) addRescueChip(siteName, true, true);
+      if (title) addRescueChip(title.slice(0, 60), true, false);
+      if (ogTitle && ogTitle !== title) addRescueChip(ogTitle.slice(0, 60), true, false);
+      if (desc) {
+        const chunks = desc.split(/[，。,.!?！？·|—-]+/).map(s => s.trim()).filter(s => s.length >= 2).slice(0, 8);
+        for (const ch of chunks) addRescueChip(ch.slice(0, 48), false, false);
       }
     }
 
@@ -836,7 +871,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
           engine.gravity.x = sensorGx;
           engine.gravity.y = sensorGy;
 
-          // Direct velocity impulse for snappy, unmistakable shake response!
           const impX = e.data.impX || 0;
           const impY = e.data.impY || 0;
           const impZ = e.data.impZ || 0;
@@ -889,9 +923,18 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     requestAnimationFrame(tick);
   }
 
+  // Wait for full resources, notify parent to hide mask, hold normal webpage for 3 FULL SECONDS, then release gravity!
   waitForAllResources().then(function () {
-    notifyParent({ type: 'agy:resources_loaded' });
-    setTimeout(startPhysics, 520);
+    notifyParent({ type: 'agy:resources_loaded', countdown: 3 });
+    setTimeout(function () {
+      notifyParent({ type: 'agy:countdown', sec: 2 });
+    }, 1000);
+    setTimeout(function () {
+      notifyParent({ type: 'agy:countdown', sec: 1 });
+    }, 2000);
+    setTimeout(function () {
+      startPhysics();
+    }, 3000);
   });
 })();
 `;
