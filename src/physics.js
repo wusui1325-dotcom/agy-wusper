@@ -135,7 +135,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         resolve();
       }
 
-      // Safety cap (6.5s) so a hung third-party tracking pixel never blocks forever
       const maxTimer = setTimeout(done, 6500);
 
       function checkImagesAndFonts() {
@@ -207,7 +206,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     const viewportArea = vw * vh;
     const isNarrow = vw < 640;
 
-    const MAX_SCAN_Y = vh * 8;
+    const MAX_SCAN_Y = vh * 10;
     wrapLooseTextNodes(document.body, vw, MAX_SCAN_Y);
 
     const MEDIA_TAGS = new Set([
@@ -397,11 +396,93 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     collectPass(vh + 80, MAX_FOREGROUND, false);
 
     if (foregroundItems.length < MAX_FOREGROUND) {
-      collectPass(MAX_SCAN_Y, Math.min(MAX_FOREGROUND, foregroundItems.length + 18), true);
+      collectPass(MAX_SCAN_Y, Math.min(MAX_FOREGROUND, foregroundItems.length + 22), true);
     }
 
     if (foregroundItems.length < TARGET_MIN_ITEMS) {
       collectPass(MAX_SCAN_Y, TARGET_MIN_ITEMS, false);
+    }
+
+    // Fallback Rescue Pass: for Web-Component / cloaked sites (like Microsoft) where CSS hides elements
+    // inside unmounted shadow roots or display:none containers, extract real headings/links/images into clean cards!
+    if (foregroundItems.length < 12) {
+      const rescueCandidates = Array.from(document.body.querySelectorAll('h1, h2, h3, p, a, button, img'));
+      for (const el of rescueCandidates) {
+        if (foregroundItems.length >= 36) break;
+        if (chosenSet.has(el) || hasChosenAncestor(el)) continue;
+
+        if (el.tagName === 'IMG') {
+          const src = el.currentSrc || el.getAttribute('src') || '';
+          if (!src || src.startsWith('data:image/gif') || seenImgSrc.has(src)) continue;
+          if (el.complete && el.naturalWidth < 16) continue;
+          seenImgSrc.add(src);
+          chosenSet.add(el);
+          const card = document.createElement('img');
+          card.src = src;
+          card.alt = el.alt || '';
+          const natW = el.naturalWidth || 240;
+          const natH = el.naturalHeight || 150;
+          const aspect = Math.max(0.65, Math.min(1.85, natW / Math.max(1, natH)));
+          const w = Math.min(vw * 0.44, 220);
+          const h = w / aspect;
+          foregroundItems.push({
+            el: card,
+            snap: {
+              objectFit: 'cover',
+              borderRadius: '14px',
+              boxShadow: '0 4px 14px rgba(0,0,0,0.12)',
+              opacity: '1',
+              rect: { left: 20, top: vh + 20, width: w, height: h }
+            },
+            zIndex: 14,
+            isMedia: true,
+            fromBelow: true
+          });
+          continue;
+        }
+
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length < 2 || txt.length > 90) continue;
+        if (/^(trace id|skip to|javascript)/i.test(txt)) continue;
+        chosenSet.add(el);
+
+        const chip = document.createElement('div');
+        chip.textContent = txt;
+        const isHeading = /^H[1-3]$/.test(el.tagName);
+        const isBtn = el.tagName === 'BUTTON' || el.tagName === 'A';
+        const w = Math.min(vw * 0.48, Math.max(76, txt.length * (isHeading ? 11 : 8) + 28));
+        const h = isHeading ? 44 : 36;
+        foregroundItems.push({
+          el: chip,
+          snap: {
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingTop: '6px',
+            paddingBottom: '6px',
+            paddingLeft: '14px',
+            paddingRight: '14px',
+            fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
+            fontSize: isHeading ? '15px' : '13px',
+            fontWeight: isHeading ? '700' : '600',
+            color: isBtn ? '#ffffff' : '#0a0a0a',
+            backgroundColor: isBtn ? '#0a0a0a' : '#ffffff',
+            borderTop: '1.5px solid #0a0a0a',
+            borderRight: '1.5px solid #0a0a0a',
+            borderBottom: '1.5px solid #0a0a0a',
+            borderLeft: '1.5px solid #0a0a0a',
+            borderRadius: isBtn ? '9999px' : '12px',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            opacity: '1',
+            rect: { left: 20, top: vh + 20, width: w, height: h }
+          },
+          zIndex: 25,
+          isMedia: false,
+          fromBelow: true
+        });
+      }
     }
 
     // 3) Proportional Auto-Scaling Calculation
@@ -470,8 +551,8 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       if (walls.length) World.remove(world, walls);
       const opts = {
         isStatic: true,
-        restitution: 0.42,
-        friction: 0.35,
+        restitution: 0.45,
+        friction: 0.32,
         collisionFilter: { category: CAT_WALL, mask: CAT_BG | CAT_FG }
       };
       walls = [
@@ -527,9 +608,9 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       stage.appendChild(el);
 
       const body = Bodies.rectangle(cx, cy, physW, physH, {
-        restitution: isBg ? 0.3 : 0.42,
-        friction: 0.32,
-        frictionAir: isBg ? 0.015 : 0.008,
+        restitution: isBg ? 0.32 : 0.45,
+        friction: 0.30,
+        frictionAir: isBg ? 0.014 : 0.008,
         density: isBg ? 0.0018 : 0.0014,
         chamfer: { radius: Math.min(5, physW / 5, physH / 5) },
         collisionFilter: {
@@ -597,6 +678,10 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     let pointerY = vh / 2;
     let holdTimer = null;
 
+    function clamp(v, lo, hi) {
+      return Math.max(lo, Math.min(hi, v));
+    }
+
     function spawnClickPulse(x, y, dirKey) {
       const rotMap = { down: 0, left: 90, up: 180, right: 270 };
       const pulse = document.createElement('div');
@@ -619,9 +704,9 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
       for (const pair of dynamicPairs) {
         Body.setSleeping(pair.body, false);
-        Body.applyForce(pair.body, pair.body.position, {
-          x: dir.x * pair.body.mass * 0.0028,
-          y: dir.y * pair.body.mass * 0.0028
+        Body.setVelocity(pair.body, {
+          x: pair.body.velocity.x + dir.x * 2.4,
+          y: pair.body.velocity.y + dir.y * 2.4
         });
       }
 
@@ -750,15 +835,22 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         if (!isAttracting) {
           engine.gravity.x = sensorGx;
           engine.gravity.y = sensorGy;
-          const shakeX = e.data.shakeX || 0;
-          const shakeY = e.data.shakeY || 0;
-          if (Math.hypot(shakeX, shakeY) > 1.8) {
+
+          // Direct velocity impulse for snappy, unmistakable shake response!
+          const impX = e.data.impX || 0;
+          const impY = e.data.impY || 0;
+          const impZ = e.data.impZ || 0;
+          if (Math.hypot(impX, impY, impZ) > 0.5) {
             for (const pair of dynamicPairs) {
-              Body.setSleeping(pair.body, false);
-              Body.applyForce(pair.body, pair.body.position, {
-                x: shakeX * pair.body.mass * 0.0014,
-                y: shakeY * pair.body.mass * 0.0014
+              const b = pair.body;
+              Body.setSleeping(b, false);
+              const scatterX = (Math.random() - 0.5) * impZ * 1.1;
+              const scatterY = (Math.random() - 0.5) * impZ * 1.1;
+              Body.setVelocity(b, {
+                x: clamp(b.velocity.x + impX + scatterX, -32, 32),
+                y: clamp(b.velocity.y + impY + scatterY, -32, 32)
               });
+              Body.setAngularVelocity(b, clamp(b.angularVelocity + (Math.random() - 0.5) * 0.22, -0.4, 0.4));
             }
           }
         }
@@ -797,7 +889,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     requestAnimationFrame(tick);
   }
 
-  // Wait until target page CSS, fonts, and images are fully loaded, then fade out parent mask and drop!
   waitForAllResources().then(function () {
     notifyParent({ type: 'agy:resources_loaded' });
     setTimeout(startPhysics, 520);
