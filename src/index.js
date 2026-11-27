@@ -191,7 +191,7 @@ async function handleProxy(request, origin, ctx) {
 
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v10?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v11?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -255,7 +255,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=9"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=11"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -408,7 +408,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 10 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 11 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
