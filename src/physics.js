@@ -34,7 +34,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     { key: 'right', x: 1.35,  y: 0,    label: '向右' }
   ];
 
-  // Separate collision layers so background shards never trap foreground UI elements
   const CAT_WALL = 0x0001;
   const CAT_BG   = 0x0002;
   const CAT_FG   = 0x0004;
@@ -141,17 +140,16 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     const viewportArea = vw * vh;
     const isNarrow = vw < 640;
 
-    // Scan deeper down the page (up to 6 viewports) so minimalist hero sites like Apple.com
-    // still pull in product photos, buttons, headings, and components from sections below!
-    const MAX_SCAN_Y = vh * 6;
+    const MAX_SCAN_Y = vh * 8;
     wrapLooseTextNodes(document.body, vw, MAX_SCAN_Y);
 
+    // Note: Do NOT include PICTURE here so we grab the actual <img> inside <picture>!
     const MEDIA_TAGS = new Set([
-      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'PICTURE', 'FIGURE'
+      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'FIGURE'
     ]);
 
     const ATOMIC_TAGS = new Set([
-      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'PICTURE', 'FIGURE',
+      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'FIGURE',
       'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'HR', 'IFRAME',
       'CODE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
       'AUDIO', 'METER', 'PROGRESS'
@@ -166,6 +164,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     const foregroundItems = [];
     const bgSlabs = [];
     const chosenSet = new Set();
+    const seenImgSrc = new Set();
 
     function hasChosenAncestor(el) {
       let p = el.parentElement;
@@ -176,7 +175,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       return false;
     }
 
-    // 1) Create compact, proportionally scaled background shards (separate collision layer!)
+    // 1) Compact background shards (separate collision layer)
     const bodyCS = window.getComputedStyle(document.body);
     const htmlCS = window.getComputedStyle(document.documentElement);
     const rootBgColor = !isTransparent(bodyCS.backgroundColor)
@@ -203,60 +202,89 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         }
         tile.style.border = '1px solid rgba(10,10,10,0.08)';
         tile.style.borderRadius = '14px';
-        tile.style.opacity = '0.78';
+        tile.style.opacity = '0.72';
         bgSlabs.push({
           el: tile,
           zIndex: 1,
           rect: { left: c * rawTileW, top: r * rawTileH, width: rawTileW, height: rawTileH },
-          baseScale: 0.42
+          baseScale: 0.40
         });
       }
     }
 
-    // 2) Walk DOM to collect foreground widgets, buttons, text, product photos (<figure>/<img>/bg-image), and cards
+    // 2) Walk DOM to collect foreground widgets, buttons, text, product photos, and icons
     const allEls = Array.from(document.body.querySelectorAll('*'));
-    const TARGET_MIN_ITEMS = isNarrow ? 34 : 52;
-    const MAX_FOREGROUND = isNarrow ? 55 : 90;
+    const TARGET_MIN_ITEMS = isNarrow ? 52 : 76;
+    const MAX_FOREGROUND = isNarrow ? 68 : 105;
     const MAX_CONTAINER_SLABS = 8;
 
-    function collectPass(maxY, limit) {
+    function collectPass(maxY, limit, mediaOnly) {
       for (const el of allEls) {
         if (foregroundItems.length >= limit) break;
         if (chosenSet.has(el)) continue;
 
         const tag = el.tagName;
-        if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TITLE|BR|WBR|SOURCE|TRACK|PARAM|COL|COLGROUP)$/i.test(tag)) continue;
+        if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TITLE|BR|WBR|SOURCE|TRACK|PARAM|COL|COLGROUP|PICTURE)$/i.test(tag)) continue;
         if (el.id === '__agy_stage' || el.id === '__agy_layer' || el.id === '__agy_well') continue;
         if (el.closest('svg') && tag !== 'SVG') continue;
         if (hasChosenAncestor(el)) continue;
 
         const cs = window.getComputedStyle(el);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        // Note: Allow low-opacity lazy images on sites like Apple that fade-in via JS!
+        const isImgTag = tag === 'IMG';
+        if (!isImgTag && parseFloat(cs.opacity) < 0.05) continue;
 
         const rect = el.getBoundingClientRect();
         if (rect.width < 6 || rect.height < 6) continue;
-        if (rect.bottom < -20 || rect.top > maxY || rect.right < -20 || rect.left > vw + 20) continue;
+        if (rect.bottom < -20 || rect.top > maxY) continue;
+        // Skip elements completely off-screen horizontally (unless huge centered banner img)
+        if (rect.right < -20 || rect.left > vw + 20) continue;
 
         const hasBgImg = cs.backgroundImage && cs.backgroundImage !== 'none';
         const isRoleImg = el.getAttribute('role') === 'img';
         const isMedia = MEDIA_TAGS.has(tag) || isRoleImg || (el.children.length === 0 && hasBgImg);
-        const childCount = el.children.length;
 
-        // Capture media & product images (including Apple's large hero <figure> elements — auto-scaler will shrink them!)
+        if (mediaOnly && !isMedia) continue;
+
         if (isMedia) {
-          // Skip giant empty wrapper <figure> that has no image/text/bg
+          if (isImgTag) {
+            const src = el.currentSrc || el.getAttribute('src') || '';
+            if (!src || src.startsWith('data:image/gif')) continue;
+            // Deduplicate identical stacked desktop/mobile duplicate hero images
+            if (seenImgSrc.has(src)) continue;
+            seenImgSrc.add(src);
+          }
           if (tag === 'FIGURE' && !hasBgImg && !el.querySelector('img,svg,canvas,video') && !(el.innerText || '').trim()) {
             continue;
           }
           chosenSet.add(el);
           const snap = copyEssentialStyles(el, cs, rect);
+          snap.opacity = '1';
+          // Normalize ultra-wide centered hero banners (like Apple's 3008px wide imgs) into crisp framed cards!
+          if (isImgTag && (rect.width > vw * 1.1 || rect.height > vh * 0.65)) {
+            const natW = el.naturalWidth || rect.width;
+            const natH = el.naturalHeight || rect.height;
+            const aspect = Math.max(0.65, Math.min(1.85, natW / Math.max(1, natH)));
+            const cardW = Math.min(vw * (isNarrow ? 0.52 : 0.34), 280);
+            const cardH = cardW / aspect;
+            snap.rect.width = cardW;
+            snap.rect.height = cardH;
+            snap.objectFit = 'cover';
+            snap.borderRadius = '14px';
+            snap.boxShadow = '0 4px 16px rgba(0,0,0,0.12)';
+          }
           const fromBelow = rect.top > vh - 10;
-          foregroundItems.push({ el, snap, zIndex: 12, isMedia: true, fromBelow });
+          foregroundItems.push({ el, snap, zIndex: 14, isMedia: true, fromBelow });
           continue;
         }
 
+        if (mediaOnly) continue;
+
         const isFullScreenWrapper = rect.width > vw * 0.92 && rect.height > vh * 0.58;
         if (isFullScreenWrapper) continue;
+
+        const childCount = el.children.length;
 
         if (ATOMIC_TAGS.has(tag)) {
           chosenSet.add(el);
@@ -266,7 +294,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
           continue;
         }
 
-        // Capture styled containers (cards/navbars/search boxes) from first screen as background shards in CAT_BG
         if (rect.top <= vh + 40 && childCount > 0 && hasVisualBox(cs) && bgSlabs.length < 4 + MAX_CONTAINER_SLABS) {
           if (rect.width >= 44 && rect.height >= 26 && rect.width <= vw * 0.92 && rect.height <= vh * 0.5) {
             const slab = document.createElement('div');
@@ -280,12 +307,12 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
             slab.style.borderLeft = cs.borderLeft;
             slab.style.borderRadius = cs.borderRadius;
             slab.style.boxShadow = cs.boxShadow;
-            slab.style.opacity = '0.85';
+            slab.style.opacity = '0.82';
             bgSlabs.push({
               el: slab,
               zIndex: 5,
               rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-              baseScale: 0.56
+              baseScale: 0.52
             });
           }
           continue;
@@ -305,46 +332,50 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     }
 
     // Pass A: First screen (exact original positions)
-    collectPass(vh + 80, MAX_FOREGROUND);
+    collectPass(vh + 80, MAX_FOREGROUND, false);
 
-    // Pass B: If the first screen is sparse (e.g. Apple.com hero layout), pull more sections from below
-    // and rain them in from the top of the viewport!
+    // Pass B: Prioritize grabbing real product images/media across the page so image-rich sites look full!
+    if (foregroundItems.length < MAX_FOREGROUND) {
+      collectPass(MAX_SCAN_Y, Math.min(MAX_FOREGROUND, foregroundItems.length + 18), true);
+    }
+
+    // Pass C: Fill remaining slots with buttons, headings, and text from deeper sections
     if (foregroundItems.length < TARGET_MIN_ITEMS) {
-      collectPass(MAX_SCAN_Y, TARGET_MIN_ITEMS);
+      collectPass(MAX_SCAN_Y, TARGET_MIN_ITEMS, false);
     }
 
     // 3) Proportional Auto-Scaling Calculation (per-element cap + global density budget)
-    const maxElemW = vw * (isNarrow ? 0.48 : 0.36);
-    const maxElemH = vh * (isNarrow ? 0.22 : 0.25);
+    const maxElemW = vw * (isNarrow ? 0.46 : 0.34);
+    const maxElemH = vh * (isNarrow ? 0.20 : 0.24);
 
     let totalFgArea = 0;
     for (const item of foregroundItems) {
       const r = item.snap.rect;
-      const capW = item.isMedia ? vw * (isNarrow ? 0.44 : 0.32) : maxElemW;
-      const capH = item.isMedia ? vh * (isNarrow ? 0.20 : 0.24) : maxElemH;
+      const capW = item.isMedia ? vw * (isNarrow ? 0.42 : 0.30) : maxElemW;
+      const capH = item.isMedia ? vh * (isNarrow ? 0.19 : 0.22) : maxElemH;
       const s = Math.min(1, capW / r.width, capH / r.height);
-      item.scale = Math.max(0.24, s);
+      item.scale = Math.max(0.28, s);
       totalFgArea += (r.width * item.scale) * (r.height * item.scale);
     }
 
-    const maxTotalFgArea = viewportArea * 0.34;
+    const maxTotalFgArea = viewportArea * 0.36;
     if (totalFgArea > maxTotalFgArea && totalFgArea > 0) {
       const crowdFactor = Math.max(0.45, Math.sqrt(maxTotalFgArea / totalFgArea));
       for (const item of foregroundItems) {
-        item.scale = Math.max(0.22, item.scale * crowdFactor);
+        item.scale = Math.max(0.24, item.scale * crowdFactor);
       }
     }
 
-    const maxBgW = vw * 0.40;
-    const maxBgH = vh * 0.26;
+    const maxBgW = vw * 0.38;
+    const maxBgH = vh * 0.24;
     let totalBgArea = 0;
     for (const slab of bgSlabs) {
       const r = slab.rect;
-      const s = Math.min(slab.baseScale || 0.5, maxBgW / r.width, maxBgH / r.height);
+      const s = Math.min(slab.baseScale || 0.48, maxBgW / r.width, maxBgH / r.height);
       slab.scale = Math.max(0.24, s);
       totalBgArea += (r.width * slab.scale) * (r.height * slab.scale);
     }
-    const maxTotalBgArea = viewportArea * 0.28;
+    const maxTotalBgArea = viewportArea * 0.26;
     if (totalBgArea > maxTotalBgArea && totalBgArea > 0) {
       const bgCrowd = Math.max(0.45, Math.sqrt(maxTotalBgArea / totalBgArea));
       for (const slab of bgSlabs) {
@@ -405,10 +436,10 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       const pad = 8;
       let cx, cy;
       if (fromBelow) {
-        // Distribute below-the-fold elements cleanly across the upper half so they rain down!
-        const colSlot = (belowSpawnIdx % 3) + 0.5;
-        cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, (vw / 3) * colSlot + (Math.random() - 0.5) * 40));
-        cy = Math.max(physH / 2 + 56, Math.min(vh * 0.55, 64 + Math.floor(belowSpawnIdx / 3) * 44 + Math.random() * 20));
+        const cols = isNarrow ? 3 : 5;
+        const colSlot = (belowSpawnIdx % cols) + 0.5;
+        cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, (vw / cols) * colSlot + (Math.random() - 0.5) * 36));
+        cy = Math.max(physH / 2 + 56, Math.min(vh * 0.65, 62 + Math.floor(belowSpawnIdx / cols) * 42 + Math.random() * 18));
         belowSpawnIdx++;
       } else {
         cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, rect.left + rect.width / 2));
@@ -495,6 +526,9 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     document.body.appendChild(well);
 
     let currentDirIdx = 0;
+    let sensorEnabled = false;
+    let sensorGx = 0;
+    let sensorGy = 1.35;
     let isPointerDown = false;
     let isAttracting = false;
     let downX = 0;
@@ -550,9 +584,14 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     function deactivateAttractor() {
       if (!isAttracting) return;
       isAttracting = false;
-      const dir = DIRS[currentDirIdx];
-      engine.gravity.x = dir.x;
-      engine.gravity.y = dir.y;
+      if (sensorEnabled) {
+        engine.gravity.x = sensorGx;
+        engine.gravity.y = sensorGy;
+      } else {
+        const dir = DIRS[currentDirIdx];
+        engine.gravity.x = dir.x;
+        engine.gravity.y = dir.y;
+      }
       layer.style.cursor = 'grab';
       well.style.opacity = '0';
       notifyParent({ type: 'agy:attractor', active: false });
@@ -601,7 +640,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       isPointerDown = false;
       deactivateAttractor();
 
-      if (!wasAttracting) {
+      if (!wasAttracting && !sensorEnabled) {
         flipGravityRandom(e.clientX, e.clientY);
       }
     }
@@ -632,10 +671,38 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       }
     });
 
+    // Receive commands & real-time motion sensor gravity from parent shell
     window.addEventListener('message', function (e) {
       if (!e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'agy:flip') {
+        sensorEnabled = false;
         flipGravityRandom(window.innerWidth / 2, window.innerHeight / 2);
+      } else if (e.data.type === 'agy:sensor_toggle') {
+        sensorEnabled = !!e.data.enabled;
+        if (!sensorEnabled && !isAttracting) {
+          const dir = DIRS[currentDirIdx];
+          engine.gravity.x = dir.x;
+          engine.gravity.y = dir.y;
+          notifyParent({ type: 'agy:gravity', dir: dir.key, label: dir.label });
+        }
+      } else if (e.data.type === 'agy:sensor_data' && sensorEnabled) {
+        sensorGx = e.data.gx;
+        sensorGy = e.data.gy;
+        if (!isAttracting) {
+          engine.gravity.x = sensorGx;
+          engine.gravity.y = sensorGy;
+          const shakeX = e.data.shakeX || 0;
+          const shakeY = e.data.shakeY || 0;
+          if (Math.hypot(shakeX, shakeY) > 1.8) {
+            for (const pair of dynamicPairs) {
+              Body.setSleeping(pair.body, false);
+              Body.applyForce(pair.body, pair.body.position, {
+                x: shakeX * pair.body.mass * 0.0014,
+                y: shakeY * pair.body.mass * 0.0014
+              });
+            }
+          }
+        }
       }
     });
 
@@ -675,14 +742,14 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
   function scheduleStart() {
     if (triggered) return;
     triggered = true;
-    setTimeout(startPhysics, 420);
+    setTimeout(startPhysics, 550);
   }
 
   if (document.readyState === 'complete') {
     scheduleStart();
   } else {
     window.addEventListener('load', scheduleStart, { once: true });
-    setTimeout(scheduleStart, 1000);
+    setTimeout(scheduleStart, 1400);
   }
 })();
 `;
