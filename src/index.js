@@ -83,40 +83,77 @@ function escapeAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-async function fetchUpstreamWithRetry(href) {
+async function singleFetch(href, ua, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(href, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': ua,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-TW,zh-HK;q=0.9,zh;q=0.8,en-US;q=0.7,en;q=0.6',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none'
+      }
+    });
+    clearTimeout(timer);
+    return { res, err: null };
+  } catch (err) {
+    clearTimeout(timer);
+    return { res: null, err };
+  }
+}
+
+async function fetchUpstreamWithFallback(targetUrl) {
+  const href = targetUrl.href;
+  const host = targetUrl.hostname.toLowerCase();
+  const isGoogle = host === 'google.com' || host === 'www.google.com' || host.endsWith('.google.com') || host.startsWith('www.google.');
+
+  // Tier 1: Direct fetch with mobile + desktop UA rotation
   let lastRes = null;
   let lastErr = null;
-
   for (let i = 0; i < USER_AGENTS.length; i++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const res = await fetch(href, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': USER_AGENTS[i],
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'zh-TW,zh-HK;q=0.9,zh;q=0.8,en-US;q=0.7,en;q=0.6',
-          'Upgrade-Insecure-Requests': '1',
-          'Sec-Fetch-Dest': 'document',
-          'Sec-Fetch-Mode': 'navigate',
-          'Sec-Fetch-Site': 'none'
-        }
-      });
-      clearTimeout(timer);
+    const { res, err } = await singleFetch(href, USER_AGENTS[i], 8500);
+    if (res) {
       lastRes = res;
-      if (res.ok) return { res, err: null };
+      if (res.ok) return { res, err: null, effectiveBase: res.url || href };
       if (res.status !== 429 && res.status !== 403) {
-        return { res, err: null };
+        return { res, err: null, effectiveBase: res.url || href };
       }
-    } catch (err) {
-      clearTimeout(timer);
+    } else {
       lastErr = err;
     }
   }
-  return { res: lastRes, err: lastErr };
+
+  // Tier 2 (Google 429 bypass): Google lightweight gbv=1 endpoints have separate rate-limit buckets & clean SSR HTML
+  if (isGoogle && lastRes && (lastRes.status === 429 || lastRes.status === 403)) {
+    const googleAlts = [
+      'https://www.google.com/webhp?hl=zh-TW&gbv=1',
+      'https://www.google.com.hk/webhp?hl=zh-TW&gbv=1'
+    ];
+    for (const alt of googleAlts) {
+      const { res } = await singleFetch(alt, USER_AGENTS[1], 7500);
+      if (res && res.ok) {
+        return { res, err: null, effectiveBase: 'https://www.google.com/' };
+      }
+    }
+  }
+
+  // Tier 3 (Universal 429 / 403 anti-bot bypass): Wayback Machine raw snapshot (`2id_` = latest raw HTML without toolbar!)
+  if (lastRes && (lastRes.status === 429 || lastRes.status === 403)) {
+    const wbUrl = `https://web.archive.org/web/2id_/${href}`;
+    const { res: wbRes } = await singleFetch(wbUrl, USER_AGENTS[1], 9500);
+    if (wbRes && wbRes.ok) {
+      return { res: wbRes, err: null, effectiveBase: href };
+    }
+  }
+
+  return { res: lastRes, err: lastErr, effectiveBase: href };
 }
 
 async function handleProxy(request, origin, ctx) {
@@ -147,7 +184,7 @@ async function handleProxy(request, origin, ctx) {
 
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v8?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v9?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -155,7 +192,7 @@ async function handleProxy(request, origin, ctx) {
     return cached;
   }
 
-  const { res: upstream, err } = await fetchUpstreamWithRetry(targetUrl.href);
+  const { res: upstream, err, effectiveBase } = await fetchUpstreamWithFallback(targetUrl);
 
   if (!upstream) {
     const isTimeout = err && err.name === 'AbortError';
@@ -177,7 +214,7 @@ async function handleProxy(request, origin, ctx) {
     return jsonError(415, 'NON_HTML', `非網頁內容 (${ct.split(';')[0]})`);
   }
 
-  const finalUrl = upstream.url || targetUrl.href;
+  const finalUrl = effectiveBase || targetUrl.href;
   let rawHtml = await upstream.text();
   if (rawHtml.length > 3_000_000) {
     rawHtml = rawHtml.slice(0, 3_000_000);
@@ -189,8 +226,6 @@ async function handleProxy(request, origin, ctx) {
     rawHtml = `${rawHtml}<body></body>`;
   }
 
-  // Universal uncloaking CSS: reveals Web Components (:not(:defined)), Vue/Alpine/Angular cloaks,
-  // and scroll-reveal animations (AOS/GSAP/Framer) that normally wait for stripped JS to show!
   const lockCss = `<style id="__agy_lock_css">
     html, body {
       overflow: hidden !important;
@@ -213,7 +248,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=8"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=9"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -224,7 +259,6 @@ async function handleProxy(request, origin, ctx) {
         el.remove();
       }
     })
-    // Unwrap <noscript> so JS-heavy sites' fallback images & HTML actually render!
     .on('noscript', {
       element(el) {
         el.removeAndKeepContent();
@@ -307,7 +341,7 @@ async function handleProxy(request, origin, ctx) {
       status: 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'public, max-age=900',
+        'cache-control': 'public, max-age=3600',
         'x-agy-final-url': finalUrl
       }
     })
@@ -318,7 +352,7 @@ async function handleProxy(request, origin, ctx) {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=900',
+      'cache-control': 'public, max-age=3600',
       'x-agy-final-url': finalUrl
     }
   });
@@ -343,7 +377,7 @@ export default {
         headers: {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-cache',
-          'permissions-policy': 'accelerometer=(self), gyroscope=(self), magnetometer=(self)'
+          'permissions-policy': 'accelerometer=*, gyroscope=*, magnetometer=*'
         }
       });
     }
@@ -367,7 +401,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 8 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 9 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
