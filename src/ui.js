@@ -679,20 +679,25 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }, duration || 3400);
       }
 
-      function emitGravityVector(rawGx, rawGy, shakeX, shakeY) {
+      let prevAx = null, prevAy = null, prevAz = null;
+      let prevBeta = null, prevGamma = null;
+
+      function emitGravityVector(rawGx, rawGy, impX, impY, impZ) {
         const now = performance.now();
-        if (now - lastSendTs < 24) return;
+        const hasShake = Math.hypot(impX || 0, impY || 0, impZ || 0) > 0.8;
+        if (!hasShake && now - lastSendTs < 24) return;
         lastSendTs = now;
 
-        smoothGx = smoothGx * 0.56 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.44;
-        smoothGy = smoothGy * 0.56 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.44;
+        smoothGx = smoothGx * 0.52 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.48;
+        smoothGy = smoothGy * 0.52 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.48;
 
         postToStage({
           type: 'agy:sensor_data',
           gx: smoothGx,
           gy: smoothGy,
-          shakeX: shakeX || 0,
-          shakeY: shakeY || 0
+          impX: impX || 0,
+          impY: impY || 0,
+          impZ: impZ || 0
         });
 
         if (Math.hypot(smoothGx, smoothGy) > 0.16) {
@@ -709,18 +714,43 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
         const ax = ag.x || 0;
         const ay = ag.y || 0;
+        const az = ag.z || 0;
 
         // Normalize Android vs iOS accelerationIncludingGravity axis signs
-        const rawGx = isIOS ? (ax / 9.8) * 1.65 : (-ax / 9.8) * 1.65;
-        const rawGy = isIOS ? (-ay / 9.8) * 1.65 : (ay / 9.8) * 1.65;
+        const rawGx = isIOS ? (ax / 9.8) * 1.85 : (-ax / 9.8) * 1.85;
+        const rawGy = isIOS ? (-ay / 9.8) * 1.85 : (ay / 9.8) * 1.85;
 
-        const lin = e.acceleration || {};
-        const lx = lin.x || 0;
-        const ly = lin.y || 0;
-        const shakeX = isIOS ? lx : -lx;
-        const shakeY = isIOS ? -ly : ly;
+        // High-pass shake detection directly from accelerationIncludingGravity (works even when e.acceleration is null!)
+        let impX = 0, impY = 0, impZ = 0;
+        if (prevAx !== null) {
+          const dx = ax - prevAx;
+          const dy = ay - prevAy;
+          const dz = az - prevAz;
+          const deltaMag = Math.hypot(dx, dy, dz);
+          if (deltaMag > 3.2) {
+            impX = Math.max(-22, Math.min(22, (isIOS ? dx : -dx) * 1.25));
+            impY = Math.max(-22, Math.min(22, (isIOS ? -dy : dy) * 1.25));
+            impZ = Math.min(20, Math.abs(dz) * 1.1);
+          }
+        }
+        prevAx = ax;
+        prevAy = ay;
+        prevAz = az;
 
-        emitGravityVector(rawGx, rawGy, shakeX, shakeY);
+        // Also incorporate linear acceleration if device provides it
+        const lin = e.acceleration;
+        if (lin && (lin.x != null || lin.y != null)) {
+          const lx = lin.x || 0;
+          const ly = lin.y || 0;
+          const lz = lin.z || 0;
+          if (Math.hypot(lx, ly, lz) > 2.8) {
+            impX += Math.max(-18, Math.min(18, (isIOS ? lx : -lx) * 1.35));
+            impY += Math.max(-18, Math.min(18, (isIOS ? -ly : ly) * 1.35));
+            impZ = Math.max(impZ, Math.min(18, Math.abs(lz) * 1.1));
+          }
+        }
+
+        emitGravityVector(rawGx, rawGy, impX, impY, impZ);
       }
 
       function onDeviceOrientation(e) {
@@ -728,10 +758,25 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         if (e.beta == null && e.gamma == null) return;
         orientReceived = true;
 
+        const beta = e.beta || 0;
+        const gamma = e.gamma || 0;
         const rad = Math.PI / 180;
-        const gx = Math.sin((e.gamma || 0) * rad) * 1.65;
-        const gy = Math.sin((e.beta || 0) * rad) * 1.65;
-        emitGravityVector(gx, gy, 0, 0);
+        const gx = Math.sin(gamma * rad) * 1.85;
+        const gy = Math.sin(beta * rad) * 1.85;
+
+        let impX = 0, impY = 0;
+        if (prevBeta !== null) {
+          const db = beta - prevBeta;
+          const dg = gamma - prevGamma;
+          if (Math.hypot(db, dg) > 10) {
+            impX = Math.max(-18, Math.min(18, dg * 0.45));
+            impY = Math.max(-18, Math.min(18, db * 0.45));
+          }
+        }
+        prevBeta = beta;
+        prevGamma = gamma;
+
+        emitGravityVector(gx, gy, impX, impY, 0);
       }
 
       function setSensorUI(active) {
