@@ -108,7 +108,6 @@ async function fetchUpstreamWithRetry(href) {
       clearTimeout(timer);
       lastRes = res;
       if (res.ok) return { res, err: null };
-      // Only retry with alternate UA if rate-limited or bot-blocked
       if (res.status !== 429 && res.status !== 403) {
         return { res, err: null };
       }
@@ -146,10 +145,9 @@ async function handleProxy(request, origin, ctx) {
     return jsonError(403, 'PRIVATE_HOST', '無法存取內部或本機位址');
   }
 
-  // Edge cache lookup (prevents repeated upstream hits & 429 rate limits!)
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v4?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v5?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -207,7 +205,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=4"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=5"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -231,13 +229,28 @@ async function handleProxy(request, origin, ctx) {
         }
       }
     })
+    // CRITICAL: Remove 1x1 blank lazy-load <source data-empty> placeholders (used by Apple.com & many modern sites!)
+    // so the real <img src="..."> inside <picture> actually loads without requiring target site JS!
+    .on('source', {
+      element(el) {
+        const srcset = (el.getAttribute('srcset') || '').trim();
+        if (
+          el.hasAttribute('data-empty') ||
+          srcset.startsWith('data:image/gif') ||
+          srcset.startsWith('data:image/svg+xml')
+        ) {
+          el.remove();
+        }
+      }
+    })
     .on('img', {
       element(el) {
-        const dataSrc = el.getAttribute('data-src') || el.getAttribute('data-original');
-        if (dataSrc && !el.getAttribute('src')) {
+        const dataSrc = el.getAttribute('data-src') || el.getAttribute('data-original') || el.getAttribute('data-lazy-src');
+        if (dataSrc && (!el.getAttribute('src') || el.getAttribute('src').startsWith('data:image/gif'))) {
           el.setAttribute('src', dataSrc);
         }
         el.removeAttribute('loading');
+        el.removeAttribute('decoding');
       }
     })
     .on('*', {
@@ -284,7 +297,6 @@ async function handleProxy(request, origin, ctx) {
     })
   );
 
-  // Buffer cleanly so we can store in Edge Cache without stream lock issues
   const finalHtml = await rewrittenRes.text();
   const outRes = new Response(finalHtml, {
     status: 200,
@@ -338,7 +350,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 4 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 5 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
