@@ -143,7 +143,6 @@ async function handleProxy(request, origin) {
     rawHtml = rawHtml.slice(0, 3_000_000);
   }
 
-  // Ensure <head> and <body> exist so HTMLRewriter always injects cleanly
   if (!/<head[\s>]/i.test(rawHtml)) {
     rawHtml = `<!DOCTYPE html><html><head></head><body>${rawHtml}</body></html>`;
   } else if (!/<body[\s>]/i.test(rawHtml)) {
@@ -166,7 +165,7 @@ async function handleProxy(request, origin) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=2"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -232,7 +231,7 @@ async function handleProxy(request, origin) {
       }
     });
 
-  const rewritten = rewriter.transform(
+  return rewriter.transform(
     new Response(rawHtml, {
       status: 200,
       headers: {
@@ -242,8 +241,6 @@ async function handleProxy(request, origin) {
       }
     })
   );
-
-  return rewritten;
 }
 
 export default {
@@ -256,7 +253,7 @@ export default {
         status: 200,
         headers: {
           'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'public, max-age=300'
+          'cache-control': 'no-cache'
         }
       });
     }
@@ -266,7 +263,7 @@ export default {
         status: 200,
         headers: {
           'content-type': 'application/javascript; charset=utf-8',
-          'cache-control': 'public, max-age=300'
+          'cache-control': 'no-cache'
         }
       });
     }
@@ -280,7 +277,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper' }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 2 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
