@@ -149,7 +149,7 @@ async function handleProxy(request, origin, ctx) {
   // Edge cache lookup (prevents repeated upstream hits & 429 rate limits!)
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v3?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v4?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -207,7 +207,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=3"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=4"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -338,7 +338,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 3 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 4 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
