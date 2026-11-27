@@ -110,9 +110,16 @@ async function singleFetch(href, ua, timeoutMs = 8000) {
 }
 
 async function fetchUpstreamWithFallback(targetUrl) {
-  const href = targetUrl.href;
+  let href = targetUrl.href;
   const host = targetUrl.hostname.toLowerCase();
   const isGoogle = host === 'google.com' || host === 'www.google.com' || host.endsWith('.google.com') || host.startsWith('www.google.');
+
+  // Normalize apex google.com -> www.google.com (avoids extra redirect hop that triggers 429)
+  if (host === 'google.com') {
+    const u = new URL(href);
+    u.hostname = 'www.google.com';
+    href = u.href;
+  }
 
   // Tier 1: Direct fetch with mobile + desktop UA rotation
   let lastRes = null;
@@ -130,14 +137,14 @@ async function fetchUpstreamWithFallback(targetUrl) {
     }
   }
 
-  // Tier 2 (Google 429 bypass): Google lightweight gbv=1 endpoints have separate rate-limit buckets & clean SSR HTML
+  // Tier 2 (Google 429 bypass): Google lightweight gbv=1 endpoints with mobile UA
   if (isGoogle && lastRes && (lastRes.status === 429 || lastRes.status === 403)) {
     const googleAlts = [
       'https://www.google.com/webhp?hl=zh-TW&gbv=1',
       'https://www.google.com.hk/webhp?hl=zh-TW&gbv=1'
     ];
     for (const alt of googleAlts) {
-      const { res } = await singleFetch(alt, USER_AGENTS[1], 7500);
+      const { res } = await singleFetch(alt, USER_AGENTS[0], 7500);
       if (res && res.ok) {
         return { res, err: null, effectiveBase: 'https://www.google.com/' };
       }
@@ -147,7 +154,7 @@ async function fetchUpstreamWithFallback(targetUrl) {
   // Tier 3 (Universal 429 / 403 anti-bot bypass): Wayback Machine raw snapshot (`2id_` = latest raw HTML without toolbar!)
   if (lastRes && (lastRes.status === 429 || lastRes.status === 403)) {
     const wbUrl = `https://web.archive.org/web/2id_/${href}`;
-    const { res: wbRes } = await singleFetch(wbUrl, USER_AGENTS[1], 9500);
+    const { res: wbRes } = await singleFetch(wbUrl, USER_AGENTS[1], 10000);
     if (wbRes && wbRes.ok) {
       return { res: wbRes, err: null, effectiveBase: href };
     }
@@ -184,7 +191,7 @@ async function handleProxy(request, origin, ctx) {
 
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v9?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v10?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -401,7 +408,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 9 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 10 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
