@@ -21,6 +21,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       --border-strong: #0a0a0a;
       --radius-pill: 9999px;
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --spring: cubic-bezier(0.34, 1.46, 0.64, 1);
     }
 
     html, body {
@@ -42,13 +43,13 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       justify-content: center;
       padding: 24px;
       background: var(--bg);
-      transition: opacity 0.38s var(--ease), transform 0.38s var(--ease);
+      transition: opacity 0.42s var(--ease), transform 0.42s var(--ease);
       z-index: 20;
     }
 
     #landing.hidden {
       opacity: 0;
-      transform: scale(0.96);
+      transform: scale(0.95);
       pointer-events: none;
     }
 
@@ -63,7 +64,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       background: var(--bg);
       border: 1.75px solid var(--border-strong);
       border-radius: var(--radius-pill);
-      transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease), border-color 0.2s ease;
+      transition: transform 0.28s var(--ease), box-shadow 0.28s var(--ease), opacity 0.3s ease;
     }
 
     .capsule-form:focus-within {
@@ -127,8 +128,43 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     }
 
     .capsule-submit:disabled {
-      opacity: 0.55;
+      opacity: 0.7;
       cursor: wait;
+    }
+
+    /* ===== Flying Launch Animations ===== */
+    .flying-arrow {
+      position: fixed;
+      z-index: 80;
+      pointer-events: none;
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      background: var(--ink);
+      color: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      will-change: transform, opacity;
+    }
+
+    .flying-domain {
+      position: fixed;
+      z-index: 75;
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 38px;
+      padding: 0 14px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1.5px solid var(--ink);
+      color: var(--ink);
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      will-change: transform, opacity;
     }
 
     /* ===== Translucent Frosted Loading Overlay ===== */
@@ -138,7 +174,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(255, 255, 255, 0.62);
+      background: rgba(255, 255, 255, 0.60);
       backdrop-filter: blur(5px);
       -webkit-backdrop-filter: blur(5px);
       z-index: 35;
@@ -287,7 +323,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       z-index: 10;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.3s var(--ease);
+      transition: opacity 0.32s var(--ease);
     }
 
     #stage-wrap.active {
@@ -308,7 +344,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       position: fixed;
       top: 14px;
       left: 50%;
-      transform: translate(-50%, -24px);
+      transform: translate(-50%, -18px) scale(0.96);
       opacity: 0;
       pointer-events: none;
       z-index: 50;
@@ -321,13 +357,13 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       -webkit-backdrop-filter: blur(12px);
       border: 1.5px solid var(--ink);
       border-radius: var(--radius-pill);
-      transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+      transition: opacity 0.34s var(--ease), transform 0.42s var(--spring);
       max-width: calc(100vw - 20px);
     }
 
     #dock.visible {
       opacity: 1;
-      transform: translate(-50%, 0);
+      transform: translate(-50%, 0) scale(1);
       pointer-events: auto;
     }
 
@@ -477,7 +513,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       />
       <button id="submit-btn" class="capsule-submit" type="submit">
         <span>確定</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <svg id="submit-arrow" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M5 12h14"/>
           <path d="m12 5 7 7-7 7"/>
         </svg>
@@ -485,7 +521,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     </form>
   </main>
 
-  <!-- Translucent Loading Overlay (stays visible while target site resources load) -->
+  <!-- Translucent Loading Overlay -->
   <div id="loading" aria-live="polite">
     <div class="loading-pill">
       <svg class="spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -593,6 +629,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       const form = document.getElementById('url-form');
       const input = document.getElementById('url-input');
       const submitBtn = document.getElementById('submit-btn');
+      const submitArrow = document.getElementById('submit-arrow');
       const loading = document.getElementById('loading');
       const loadingText = document.getElementById('loading-text');
       const errorView = document.getElementById('error-view');
@@ -652,13 +689,84 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       let hintTimer = null;
       let loadFallbackTimer = null;
 
-      // ===== Motion / Shake Gravity Sensor State (devicemotion + deviceorientation dual-mode) =====
+      // ===== Launch Animations: Arrow 720° Spin Fly-Out + Elastic Domain Rise =====
+      function playLaunchAnimations(hostname) {
+        if (landing.classList.contains('hidden')) return;
+
+        // 1) Arrow flies up & spins 2 full rotations (720deg) smoothly out!
+        const arrowRect = submitArrow.getBoundingClientRect();
+        if (arrowRect.width > 0) {
+          const flyer = document.createElement('div');
+          flyer.className = 'flying-arrow';
+          flyer.style.left = (arrowRect.left + arrowRect.width / 2 - 17) + 'px';
+          flyer.style.top = (arrowRect.top + arrowRect.height / 2 - 17) + 'px';
+          flyer.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+          document.body.appendChild(flyer);
+          submitArrow.style.opacity = '0';
+
+          const anim = flyer.animate([
+            { transform: 'translate3d(0px, 0px, 0) rotate(0deg) scale(1)', opacity: 1, offset: 0 },
+            { transform: 'translate3d(18px, -38px, 0) rotate(240deg) scale(1.2)', opacity: 1, offset: 0.34 },
+            { transform: 'translate3d(76px, -96px, 0) rotate(540deg) scale(0.92)', opacity: 0.9, offset: 0.70 },
+            { transform: 'translate3d(170px, -170px, 0) rotate(720deg) scale(0.35)', opacity: 0, offset: 1 }
+          ], {
+            duration: 740,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'forwards'
+          });
+          anim.onfinish = () => {
+            flyer.remove();
+            submitArrow.style.opacity = '';
+          };
+        }
+
+        // 2) Entered domain springs elastically from the input box up to the top dock domain slot!
+        const inputRect = input.getBoundingClientRect();
+        if (inputRect.width > 0) {
+          const pill = document.createElement('div');
+          pill.className = 'flying-domain';
+          pill.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><span></span>';
+          pill.querySelector('span').textContent = hostname;
+          document.body.appendChild(pill);
+
+          const pillRect = pill.getBoundingClientRect();
+          const startX = inputRect.left;
+          const startY = inputRect.top + (inputRect.height - pillRect.height) / 2;
+
+          // Target position matches #dock-domain inside the top centered floating dock
+          const targetX = window.innerWidth / 2 - pillRect.width / 2 - 22;
+          const targetY = 20;
+
+          pill.style.left = startX + 'px';
+          pill.style.top = startY + 'px';
+
+          const dx = targetX - startX;
+          const dy = targetY - startY;
+
+          const domainAnim = pill.animate([
+            { transform: 'translate3d(0px, 0px, 0) scale(1.08)', opacity: 0.95, offset: 0 },
+            { transform: 'translate3d(' + (dx * 0.88).toFixed(1) + 'px, ' + (dy - 14).toFixed(1) + 'px, 0) scale(1.02)', opacity: 1, offset: 0.62 },
+            { transform: 'translate3d(' + dx.toFixed(1) + 'px, ' + (dy + 5).toFixed(1) + 'px, 0) scale(0.98)', opacity: 1, offset: 0.82 },
+            { transform: 'translate3d(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px, 0) scale(1)', opacity: 0, offset: 1 }
+          ], {
+            duration: 680,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'forwards'
+          });
+          domainAnim.onfinish = () => pill.remove();
+        }
+      }
+
+      // ===== Motion / Shake Gravity Sensor (4-Source: Generic Sensor API Accelerometer + devicemotion + deviceorientationabsolute + deviceorientation) =====
       let sensorOn = false;
-      let motionReceived = false;
-      let orientReceived = false;
+      let activeSensorSource = null;
+      let hwAccel = null;
       let smoothGx = 0;
       let smoothGy = 1.35;
       let lastSendTs = 0;
+      let prevAx = null, prevAy = null, prevAz = null;
+      let prevBeta = null, prevGamma = null;
+
       const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -679,17 +787,14 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }, duration || 3400);
       }
 
-      let prevAx = null, prevAy = null, prevAz = null;
-      let prevBeta = null, prevGamma = null;
-
       function emitGravityVector(rawGx, rawGy, impX, impY, impZ) {
         const now = performance.now();
         const hasShake = Math.hypot(impX || 0, impY || 0, impZ || 0) > 0.8;
         if (!hasShake && now - lastSendTs < 24) return;
         lastSendTs = now;
 
-        smoothGx = smoothGx * 0.52 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.48;
-        smoothGy = smoothGy * 0.52 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.48;
+        smoothGx = smoothGx * 0.50 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.50;
+        smoothGy = smoothGy * 0.50 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.50;
 
         postToStage({
           type: 'agy:sensor_data',
@@ -706,46 +811,30 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }
       }
 
-      function onDeviceMotion(e) {
-        if (!sensorOn) return;
-        const ag = e.accelerationIncludingGravity;
-        if (!ag || (ag.x == null && ag.y == null)) return;
-        motionReceived = true;
+      function processAccelReading(ax, ay, az, linX, linY, linZ, useIOSSign) {
+        const rawGx = useIOSSign ? (ax / 9.8) * 1.85 : (-ax / 9.8) * 1.85;
+        const rawGy = useIOSSign ? (-ay / 9.8) * 1.85 : (ay / 9.8) * 1.85;
 
-        const ax = ag.x || 0;
-        const ay = ag.y || 0;
-        const az = ag.z || 0;
-
-        // Normalize Android vs iOS accelerationIncludingGravity axis signs
-        const rawGx = isIOS ? (ax / 9.8) * 1.85 : (-ax / 9.8) * 1.85;
-        const rawGy = isIOS ? (-ay / 9.8) * 1.85 : (ay / 9.8) * 1.85;
-
-        // High-pass shake detection directly from accelerationIncludingGravity (works even when e.acceleration is null!)
         let impX = 0, impY = 0, impZ = 0;
         if (prevAx !== null) {
           const dx = ax - prevAx;
           const dy = ay - prevAy;
           const dz = az - prevAz;
-          const deltaMag = Math.hypot(dx, dy, dz);
-          if (deltaMag > 3.2) {
-            impX = Math.max(-22, Math.min(22, (isIOS ? dx : -dx) * 1.25));
-            impY = Math.max(-22, Math.min(22, (isIOS ? -dy : dy) * 1.25));
-            impZ = Math.min(20, Math.abs(dz) * 1.1);
+          if (Math.hypot(dx, dy, dz) > 3.0) {
+            impX = Math.max(-24, Math.min(24, (useIOSSign ? dx : -dx) * 1.3));
+            impY = Math.max(-24, Math.min(24, (useIOSSign ? -dy : dy) * 1.3));
+            impZ = Math.min(22, Math.abs(dz) * 1.15);
           }
         }
         prevAx = ax;
         prevAy = ay;
         prevAz = az;
 
-        // Also incorporate linear acceleration if device provides it
-        const lin = e.acceleration;
-        if (lin && (lin.x != null || lin.y != null)) {
-          const lx = lin.x || 0;
-          const ly = lin.y || 0;
-          const lz = lin.z || 0;
-          if (Math.hypot(lx, ly, lz) > 2.8) {
-            impX += Math.max(-18, Math.min(18, (isIOS ? lx : -lx) * 1.35));
-            impY += Math.max(-18, Math.min(18, (isIOS ? -ly : ly) * 1.35));
+        if (linX != null || linY != null) {
+          const lx = linX || 0, ly = linY || 0, lz = linZ || 0;
+          if (Math.hypot(lx, ly, lz) > 2.6) {
+            impX += Math.max(-18, Math.min(18, (useIOSSign ? lx : -lx) * 1.35));
+            impY += Math.max(-18, Math.min(18, (useIOSSign ? -ly : ly) * 1.35));
             impZ = Math.max(impZ, Math.min(18, Math.abs(lz) * 1.1));
           }
         }
@@ -753,10 +842,19 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         emitGravityVector(rawGx, rawGy, impX, impY, impZ);
       }
 
+      function onDeviceMotion(e) {
+        if (!sensorOn || activeSensorSource === 'accelerometer') return;
+        const ag = e.accelerationIncludingGravity;
+        if (!ag || (ag.x == null && ag.y == null)) return;
+        if (!activeSensorSource) activeSensorSource = 'devicemotion';
+        const lin = e.acceleration || {};
+        processAccelReading(ag.x || 0, ag.y || 0, ag.z || 0, lin.x, lin.y, lin.z, isIOS);
+      }
+
       function onDeviceOrientation(e) {
-        if (!sensorOn || motionReceived) return;
+        if (!sensorOn || activeSensorSource === 'accelerometer' || activeSensorSource === 'devicemotion') return;
         if (e.beta == null && e.gamma == null) return;
-        orientReceived = true;
+        if (!activeSensorSource) activeSensorSource = 'orientation';
 
         const beta = e.beta || 0;
         const gamma = e.gamma || 0;
@@ -768,9 +866,9 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         if (prevBeta !== null) {
           const db = beta - prevBeta;
           const dg = gamma - prevGamma;
-          if (Math.hypot(db, dg) > 10) {
-            impX = Math.max(-18, Math.min(18, dg * 0.45));
-            impY = Math.max(-18, Math.min(18, db * 0.45));
+          if (Math.hypot(db, dg) > 9) {
+            impX = Math.max(-20, Math.min(20, dg * 0.5));
+            impY = Math.max(-20, Math.min(20, db * 0.5));
           }
         }
         prevBeta = beta;
@@ -793,8 +891,15 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
       function disableSensor() {
         if (!sensorOn) return;
-        window.removeEventListener('devicemotion', onDeviceMotion);
-        window.removeEventListener('deviceorientation', onDeviceOrientation);
+        window.removeEventListener('devicemotion', onDeviceMotion, true);
+        window.removeEventListener('deviceorientationabsolute', onDeviceOrientation, true);
+        window.removeEventListener('deviceorientation', onDeviceOrientation, true);
+        if (hwAccel) {
+          try { hwAccel.stop(); } catch (_) {}
+          hwAccel = null;
+        }
+        activeSensorSource = null;
+        prevAx = prevAy = prevAz = prevBeta = prevGamma = null;
         setSensorUI(false);
       }
 
@@ -805,8 +910,6 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
           return;
         }
 
-        // Only iOS Safari strictly requires DeviceMotionEvent.requestPermission();
-        // on Android Chrome calling it or failing it should NOT block standard listeners!
         if (isIOS && typeof window.DeviceMotionEvent !== 'undefined' && typeof window.DeviceMotionEvent.requestPermission === 'function') {
           try {
             const perm = await window.DeviceMotionEvent.requestPermission();
@@ -820,18 +923,42 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
           }
         }
 
-        motionReceived = false;
-        orientReceived = false;
+        activeSensorSource = null;
+        prevAx = prevAy = prevAz = prevBeta = prevGamma = null;
         setSensorUI(true);
+
+        // Source 1: W3C Generic Sensor API (Accelerometer) — Chrome Android native hardware sensor
+        let sensorErrMsg = '';
+        if (typeof window.Accelerometer === 'function') {
+          try {
+            hwAccel = new window.Accelerometer({ frequency: 60 });
+            hwAccel.addEventListener('reading', function () {
+              if (!sensorOn) return;
+              activeSensorSource = 'accelerometer';
+              processAccelReading(hwAccel.x || 0, hwAccel.y || 0, hwAccel.z || 0, null, null, null, false);
+            });
+            hwAccel.addEventListener('error', function (ev) {
+              sensorErrMsg = (ev.error && ev.error.name) ? ev.error.name : 'SensorError';
+            });
+            hwAccel.start();
+          } catch (err) {
+            sensorErrMsg = err && err.name ? err.name : 'InitError';
+          }
+        }
+
+        // Sources 2, 3, 4: Standard DOM motion & orientation events
         window.addEventListener('devicemotion', onDeviceMotion, true);
+        window.addEventListener('deviceorientationabsolute', onDeviceOrientation, true);
         window.addEventListener('deviceorientation', onDeviceOrientation, true);
-        showToast('體感重力已開啟：傾斜或搖晃手機控制重力！', 2800);
+
+        showToast('體感重力已開啟：傾斜或搖晃手機控制重力！', 2600);
 
         setTimeout(() => {
-          if (sensorOn && !motionReceived && !orientReceived) {
-            showToast('尚未收到感測器訊號，請試著晃動手機或確認瀏覽器設定', 3500);
+          if (sensorOn && !activeSensorSource) {
+            const extra = sensorErrMsg ? (' (' + sensorErrMsg + ')') : '';
+            showToast('未收到感測器訊號' + extra + '，請檢查系統感測器權限', 3800);
           }
-        }, 1800);
+        }, 2000);
       }
 
       function pick(arr) {
@@ -893,7 +1020,6 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         dirArrow.style.transform = 'rotate(0deg)';
         dirText.textContent = sensorOn ? '遙感中' : '向下';
 
-        // Keep translucent frosted loading mask visible while target site images/styles finish loading!
         loadingText.textContent = '正在等待頁面資源完整載入...';
         loading.classList.add('visible');
 
@@ -906,7 +1032,6 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         stageWrap.classList.add('active');
         dock.classList.add('visible');
 
-        // Safety fallback to hide loading overlay if iframe message never arrives
         loadFallbackTimer = setTimeout(() => {
           loading.classList.remove('visible');
         }, 7200);
@@ -916,7 +1041,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         } catch (_) {}
       }
 
-      async function loadSite(rawInput) {
+      async function loadSite(rawInput, animateFromLanding) {
         hideError();
         const url = normalizeUrl(rawInput);
         if (!url) {
@@ -932,8 +1057,20 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
         currentUrl = url;
         submitBtn.disabled = true;
+
+        if (animateFromLanding) {
+          playLaunchAnimations(parsed.hostname);
+          dockDomain.textContent = parsed.hostname;
+          setTimeout(() => {
+            landing.classList.add('hidden');
+            dock.classList.add('visible');
+          }, 220);
+        }
+
         loadingText.textContent = '正在擷取 ' + parsed.hostname + ' ...';
-        loading.classList.add('visible');
+        setTimeout(() => {
+          if (submitBtn.disabled) loading.classList.add('visible');
+        }, animateFromLanding ? 340 : 0);
 
         try {
           const res = await fetch('/api/proxy?url=' + encodeURIComponent(url), {
@@ -951,6 +1088,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
               else if (data.code === 'RATE_LIMITED') customMsg = pick(QUIRKY_RATE_LIMITED);
               else if (data.code === 'BLOCKED') customMsg = pick(QUIRKY_BLOCKED);
             } catch (_) {}
+            dock.classList.remove('visible');
             showError(customMsg || pick(QUIRKY_NOT_FOUND), parsed.hostname + ' · ' + errDetail);
             return;
           }
@@ -962,6 +1100,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
           mountHtml(html, finalHost, url);
         } catch (err) {
+          dock.classList.remove('visible');
           showError(pick(QUIRKY_NOT_FOUND), parsed.hostname + ' · 連線中斷');
         } finally {
           submitBtn.disabled = false;
@@ -970,12 +1109,12 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
       form.addEventListener('submit', function (e) {
         e.preventDefault();
-        loadSite(input.value);
+        loadSite(input.value, true);
       });
 
       errorBackBtn.addEventListener('click', goHome);
       errorRetryBtn.addEventListener('click', function () {
-        if (currentUrl) loadSite(currentUrl);
+        if (currentUrl) loadSite(currentUrl, false);
         else goHome();
       });
 
@@ -986,7 +1125,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         if (lastHtml && currentUrl) {
           mountHtml(lastHtml, dockDomain.textContent, currentUrl);
         } else if (currentUrl) {
-          loadSite(currentUrl);
+          loadSite(currentUrl, false);
         }
       });
       dockFlip.addEventListener('click', function () {
@@ -1002,10 +1141,13 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         } else if (e.data.type === 'agy:resources_loaded') {
           clearTimeout(loadFallbackTimer);
           loading.classList.remove('visible');
-          showToast(DEFAULT_HINT_HTML, 4000);
+          showToast('載入完成 · 3 秒後釋放重力...', 3200);
+        } else if (e.data.type === 'agy:countdown') {
+          showToast('載入完成 · ' + e.data.sec + ' 秒後釋放重力...', 1200);
         } else if (e.data.type === 'agy:ready') {
           clearTimeout(loadFallbackTimer);
           loading.classList.remove('visible');
+          showToast(DEFAULT_HINT_HTML, 4000);
           if (sensorOn) {
             postToStage({ type: 'agy:sensor_toggle', enabled: true });
           }
@@ -1026,7 +1168,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       const initialUrl = params.get('url');
       if (initialUrl) {
         input.value = initialUrl;
-        loadSite(initialUrl);
+        loadSite(initialUrl, false);
       }
     })();
   </script>
