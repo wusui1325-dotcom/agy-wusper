@@ -312,7 +312,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       z-index: 50;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       padding: 6px;
       background: rgba(255, 255, 255, 0.94);
       backdrop-filter: blur(12px);
@@ -320,7 +320,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       border: 1.5px solid var(--ink);
       border-radius: var(--radius-pill);
       transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
-      max-width: calc(100vw - 24px);
+      max-width: calc(100vw - 20px);
     }
 
     #dock.visible {
@@ -331,7 +331,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
     .dock-btn {
       height: 36px;
-      padding: 0 13px;
+      padding: 0 12px;
       border-radius: var(--radius-pill);
       border: 1px solid transparent;
       background: transparent;
@@ -371,7 +371,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     }
 
     .dock-domain {
-      max-width: 180px;
+      max-width: 160px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -386,10 +386,10 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     }
 
     #dir-arrow {
-      transition: transform 0.28s var(--ease);
+      transition: transform 0.18s linear;
     }
 
-    /* ===== Auto-fading Bottom Control Hint Pill ===== */
+    /* ===== Auto-fading Bottom Control Hint / Toast Pill ===== */
     #hint-pill {
       position: fixed;
       bottom: 20px;
@@ -400,7 +400,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       z-index: 45;
       display: inline-flex;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       padding: 10px 18px;
       border-radius: var(--radius-pill);
       background: var(--ink);
@@ -408,11 +408,14 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       font-size: 12.5px;
       font-weight: 500;
       white-space: nowrap;
+      max-width: calc(100vw - 24px);
+      overflow: hidden;
+      text-overflow: ellipsis;
       transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
     }
 
     #hint-pill.visible {
-      opacity: 0.92;
+      opacity: 0.94;
       transform: translate(-50%, 0);
     }
 
@@ -436,7 +439,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         font-size: 14px;
       }
       .dock-domain {
-        max-width: 100px;
+        max-width: 82px;
       }
       .hide-sm {
         display: none;
@@ -444,7 +447,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       #hint-pill {
         font-size: 11.5px;
         padding: 9px 14px;
-        gap: 10px;
+        gap: 8px;
       }
     }
   </style>
@@ -556,6 +559,15 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       </svg>
       <span id="dir-text" class="hide-sm">向下</span>
     </button>
+    <button id="dock-sensor" class="dock-btn" type="button" title="體感重力開關（搖晃／傾斜裝置控制重力）" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="7" y="4" width="10" height="16" rx="2"/>
+        <path d="M11 17h2"/>
+        <path d="M3 9c-.8 1.8-.8 4.2 0 6"/>
+        <path d="M21 9c.8 1.8.8 4.2 0 6"/>
+      </svg>
+      <span id="sensor-text" class="hide-sm">體感</span>
+    </button>
     <button id="dock-reset" class="dock-btn icon-only" type="button" title="重新掉落">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
@@ -570,22 +582,8 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     </a>
   </nav>
 
-  <!-- Brief Control Hint -->
-  <div id="hint-pill" aria-hidden="true">
-    <span class="hint-item">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>
-      </svg>
-      點擊畫面：四向隨機重力
-    </span>
-    <span>·</span>
-    <span class="hint-item">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>
-      </svg>
-      拖動畫面：黑洞重力中心
-    </span>
-  </div>
+  <!-- Brief Control Hint / Status Toast -->
+  <div id="hint-pill" aria-hidden="true"></div>
 
   <script>
     (function () {
@@ -607,10 +605,17 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       const dockUrl = document.getElementById('dock-url');
       const dockDomain = document.getElementById('dock-domain');
       const dockFlip = document.getElementById('dock-flip');
+      const dockSensor = document.getElementById('dock-sensor');
+      const sensorText = document.getElementById('sensor-text');
       const dockReset = document.getElementById('dock-reset');
       const dirArrow = document.getElementById('dir-arrow');
       const dirText = document.getElementById('dir-text');
       const hintPill = document.getElementById('hint-pill');
+
+      const DEFAULT_HINT_HTML =
+        '<span class="hint-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>點擊：四向重力</span>' +
+        '<span>·</span>' +
+        '<span class="hint-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>拖動：黑洞中心</span>';
 
       const QUIRKY_NOT_FOUND = [
         '重力雷達掃描完畢：這個網站疑似被黑洞吸走了，連個 <div> 都沒剩。',
@@ -643,6 +648,132 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       let currentUrl = '';
       let lastHtml = '';
       let hintTimer = null;
+
+      // ===== Motion / Shake Gravity Sensor State =====
+      let sensorOn = false;
+      let sensorReceived = false;
+      let smoothGx = 0;
+      let smoothGy = 1.35;
+      let lastSendTs = 0;
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+      function postToStage(msg) {
+        try {
+          if (stageFrame.contentWindow) {
+            stageFrame.contentWindow.postMessage(msg, '*');
+          }
+        } catch (_) {}
+      }
+
+      function showToast(htmlOrText, duration) {
+        clearTimeout(hintTimer);
+        hintPill.innerHTML = htmlOrText;
+        hintPill.classList.add('visible');
+        hintTimer = setTimeout(() => {
+          hintPill.classList.remove('visible');
+        }, duration || 3400);
+      }
+
+      function onDeviceMotion(e) {
+        if (!sensorOn) return;
+        const ag = e.accelerationIncludingGravity;
+        if (!ag || (ag.x == null && ag.y == null)) return;
+        sensorReceived = true;
+
+        const now = performance.now();
+        if (now - lastSendTs < 24) return;
+        lastSendTs = now;
+
+        const ax = ag.x || 0;
+        const ay = ag.y || 0;
+
+        // Normalize Android vs iOS accelerationIncludingGravity axis signs
+        // Screen +x = right, +y = down
+        const rawGx = isIOS ? (ax / 9.8) * 1.65 : (-ax / 9.8) * 1.65;
+        const rawGy = isIOS ? (-ay / 9.8) * 1.65 : (ay / 9.8) * 1.65;
+
+        smoothGx = smoothGx * 0.58 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.42;
+        smoothGy = smoothGy * 0.58 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.42;
+
+        // Linear acceleration for shake impulse!
+        const lin = e.acceleration || {};
+        const lx = lin.x || 0;
+        const ly = lin.y || 0;
+        const shakeX = isIOS ? lx : -lx;
+        const shakeY = isIOS ? -ly : ly;
+
+        postToStage({
+          type: 'agy:sensor_data',
+          gx: smoothGx,
+          gy: smoothGy,
+          shakeX,
+          shakeY
+        });
+
+        // Rotate dock arrow live with tilt/shake direction
+        if (Math.hypot(smoothGx, smoothGy) > 0.18) {
+          const deg = Math.atan2(smoothGy, smoothGx) * (180 / Math.PI) - 90;
+          dirArrow.style.transform = 'rotate(' + deg.toFixed(1) + 'deg)';
+        }
+      }
+
+      function setSensorUI(active) {
+        sensorOn = active;
+        dockSensor.classList.toggle('solid', active);
+        dockSensor.setAttribute('aria-pressed', active ? 'true' : 'false');
+        dockFlip.classList.toggle('solid', !active);
+        sensorText.textContent = active ? '體感開' : '體感';
+        if (active) {
+          dirText.textContent = '遙感中';
+        }
+        postToStage({ type: 'agy:sensor_toggle', enabled: active });
+      }
+
+      function disableSensor() {
+        if (!sensorOn) return;
+        window.removeEventListener('devicemotion', onDeviceMotion);
+        setSensorUI(false);
+      }
+
+      async function toggleSensor() {
+        if (sensorOn) {
+          disableSensor();
+          showToast('已關閉體感重力，恢復點擊四向切換', 2200);
+          return;
+        }
+
+        if (typeof window.DeviceMotionEvent === 'undefined') {
+          showToast('目前裝置不支援搖晃／傾斜感測器，請用手機開啟', 3200);
+          return;
+        }
+
+        // iOS 13+ requires explicit user-gesture permission
+        if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
+          try {
+            const perm = await window.DeviceMotionEvent.requestPermission();
+            if (perm !== 'granted') {
+              showToast('未取得動作與方向權限，無法開啟體感重力', 3000);
+              return;
+            }
+          } catch (_) {
+            showToast('裝置拒絕體感權限請求', 3000);
+            return;
+          }
+        }
+
+        sensorReceived = false;
+        setSensorUI(true);
+        window.addEventListener('devicemotion', onDeviceMotion);
+        showToast('體感重力已開啟：傾斜或搖晃裝置控制重力！', 2800);
+
+        // Verify sensor actually emits data (helpful feedback on desktop browsers)
+        setTimeout(() => {
+          if (sensorOn && !sensorReceived) {
+            showToast('未偵測到裝置動作感測器（建議使用手機體驗）', 3200);
+          }
+        }, 1200);
+      }
 
       function pick(arr) {
         return arr[Math.floor(Math.random() * arr.length)];
@@ -677,6 +808,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       }
 
       function goHome() {
+        disableSensor();
         hideError();
         loading.classList.remove('visible');
         dock.classList.remove('visible');
@@ -693,19 +825,11 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }, 120);
       }
 
-      function showHint() {
-        clearTimeout(hintTimer);
-        hintPill.classList.add('visible');
-        hintTimer = setTimeout(() => {
-          hintPill.classList.remove('visible');
-        }, 4200);
-      }
-
       function mountHtml(html, finalHost, url) {
         lastHtml = html;
         dockDomain.textContent = finalHost;
         dirArrow.style.transform = 'rotate(0deg)';
-        dirText.textContent = '向下';
+        dirText.textContent = sensorOn ? '遙感中' : '向下';
 
         stageFrame.srcdoc = '';
         requestAnimationFrame(() => {
@@ -721,7 +845,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
           history.replaceState(null, '', '/?url=' + encodeURIComponent(url));
         } catch (_) {}
 
-        showHint();
+        showToast(DEFAULT_HINT_HTML, 4200);
       }
 
       async function loadSite(rawInput) {
@@ -789,6 +913,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
 
       dockHome.addEventListener('click', goHome);
       dockUrl.addEventListener('click', goHome);
+      dockSensor.addEventListener('click', toggleSensor);
       dockReset.addEventListener('click', function () {
         if (lastHtml && currentUrl) {
           mountHtml(lastHtml, dockDomain.textContent, currentUrl);
@@ -797,21 +922,24 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }
       });
       dockFlip.addEventListener('click', function () {
-        try {
-          stageFrame.contentWindow.postMessage({ type: 'agy:flip' }, '*');
-        } catch (_) {}
+        if (sensorOn) disableSensor();
+        postToStage({ type: 'agy:flip' });
       });
 
       const ROT_MAP = { down: 0, left: 90, up: 180, right: 270 };
       window.addEventListener('message', function (e) {
         if (!e.data || typeof e.data !== 'object') return;
-        if (e.data.type === 'agy:gravity') {
+        if (e.data.type === 'agy:ready' && sensorOn) {
+          postToStage({ type: 'agy:sensor_toggle', enabled: true });
+        } else if (e.data.type === 'agy:gravity' && !sensorOn) {
           const deg = ROT_MAP[e.data.dir] || 0;
           dirArrow.style.transform = 'rotate(' + deg + 'deg)';
           dirText.textContent = e.data.label || '重力';
         } else if (e.data.type === 'agy:attractor') {
           if (e.data.active) {
             dirText.textContent = '吸引中';
+          } else if (sensorOn) {
+            dirText.textContent = '遙感中';
           }
         }
       });
