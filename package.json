@@ -1,0 +1,15 @@
+{
+  "name": "agy-wusper",
+  "version": "1.0.0",
+  "description": "Anti-Gravity Web Sandbox — Drop any website into a 2D physics gravity field right inside your browser.",
+  "private": false,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "wrangler": "^3.90.0"
+  }
+}
