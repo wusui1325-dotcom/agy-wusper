@@ -23,17 +23,21 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     }, true);
   }
 
-  // Neutralize navigation attempts
   try {
     window.open = function () { return null; };
   } catch (_) {}
 
   const DIRS = [
-    { key: 'down',  x: 0,    y: 1.25, label: '向下' },
-    { key: 'up',    x: 0,    y: -1.25, label: '向上' },
-    { key: 'left',  x: -1.25, y: 0,    label: '向左' },
-    { key: 'right', x: 1.25,  y: 0,    label: '向右' }
+    { key: 'down',  x: 0,     y: 1.35, label: '向下' },
+    { key: 'up',    x: 0,     y: -1.35, label: '向上' },
+    { key: 'left',  x: -1.35, y: 0,    label: '向左' },
+    { key: 'right', x: 1.35,  y: 0,    label: '向右' }
   ];
+
+  // Separate collision layers so background shards never trap foreground UI elements
+  const CAT_WALL = 0x0001;
+  const CAT_BG   = 0x0002;
+  const CAT_FG   = 0x0004;
 
   function notifyParent(payload) {
     try {
@@ -73,7 +77,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       const tag = parent.tagName;
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|OPTION|SVG|TITLE)$/i.test(tag)) continue;
       if (parent.closest('svg, #__agy_stage, #__agy_layer')) continue;
-      // Only wrap if parent also has element children (mixed content)
       if (parent.children.length > 0) {
         toWrap.push(node);
       }
@@ -83,7 +86,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         const range = document.createRange();
         range.selectNodeContents(tn);
         const rect = range.getBoundingClientRect();
-        if (rect.width < 4 || rect.height < 4 || rect.bottom < -40 || rect.top > vh + 160 || rect.right < -40 || rect.left > vw + 40) {
+        if (rect.width < 4 || rect.height < 4 || rect.bottom < -40 || rect.top > vh + 120 || rect.right < -40 || rect.left > vw + 40) {
           continue;
         }
         const span = document.createElement('span');
@@ -132,11 +135,12 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     }
     window.__AGY_STARTED__ = true;
 
-    const { Engine, World, Bodies, Body, Events, Composite } = window.Matter;
+    const { Engine, World, Bodies, Body, Events } = window.Matter;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const viewportArea = vw * vh;
+    const isNarrow = vw < 640;
 
-    // Wrap loose text nodes first
     wrapLooseTextNodes(document.body, vw, vh);
 
     const ATOMIC_TAGS = new Set([
@@ -148,7 +152,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     const LEAF_CANDIDATES = new Set([
       'A', 'P', 'LI', 'SPAN', 'LABEL', 'STRONG', 'EM', 'B', 'I', 'SMALL',
       'TD', 'TH', 'DT', 'DD', 'FIGCAPTION', 'BLOCKQUOTE', 'TIME', 'MARK',
-      'BADGE', 'CITE', 'SUMMARY', 'LEGEND', 'CAPTION', 'DIV', 'ARTICLE', 'SECTION'
+      'CITE', 'SUMMARY', 'LEGEND', 'CAPTION', 'DIV', 'ARTICLE', 'SECTION'
     ]);
 
     const foregroundItems = [];
@@ -164,7 +168,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       return false;
     }
 
-    // 1) Slice html/body background into falling background panels!
+    // 1) Create compact, proportionally scaled background shards (separate collision layer!)
     const bodyCS = window.getComputedStyle(document.body);
     const htmlCS = window.getComputedStyle(document.documentElement);
     const rootBgColor = !isTransparent(bodyCS.backgroundColor)
@@ -174,36 +178,37 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       ? bodyCS.backgroundImage
       : ((htmlCS.backgroundImage && htmlCS.backgroundImage !== 'none') ? htmlCS.backgroundImage : 'none');
 
-    // Create 6 architectural background tiles covering the initial viewport so even the backdrop falls!
-    const cols = 3;
-    const rows = 2;
-    const tileW = vw / cols;
-    const tileH = vh / rows;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
+    // Slice backdrop into 4 compact tumbling shards (auto-scaled so they have lots of free space to move!)
+    const bCols = 2;
+    const bRows = 2;
+    const rawTileW = vw / bCols;
+    const rawTileH = vh / bRows;
+    for (let r = 0; r < bRows; r++) {
+      for (let c = 0; c < bCols; c++) {
         const tile = document.createElement('div');
         tile.setAttribute('data-agy-bg-tile', '1');
         tile.style.backgroundColor = rootBgColor;
         if (rootBgImage !== 'none') {
           tile.style.backgroundImage = rootBgImage;
           tile.style.backgroundSize = vw + 'px ' + vh + 'px';
-          tile.style.backgroundPosition = (-c * tileW) + 'px ' + (-r * tileH) + 'px';
+          tile.style.backgroundPosition = (-c * rawTileW) + 'px ' + (-r * rawTileH) + 'px';
           tile.style.backgroundRepeat = 'no-repeat';
         }
-        tile.style.border = '1px solid rgba(0,0,0,0.06)';
+        tile.style.border = '1px solid rgba(10,10,10,0.08)';
+        tile.style.borderRadius = '12px';
         bgSlabs.push({
           el: tile,
-          isSlab: true,
           zIndex: 1,
-          rect: { left: c * tileW, top: r * tileH, width: tileW - 2, height: tileH - 2 }
+          rect: { left: c * rawTileW, top: r * rawTileH, width: rawTileW, height: rawTileH },
+          baseScale: 0.46 // Proportional shrink so background slabs tumble freely instead of wedging!
         });
       }
     }
 
-    // 2) Walk DOM to collect foreground widgets, buttons, text, images, and container backgrounds
+    // 2) Walk DOM to collect foreground widgets, buttons, text, images, and container panels
     const allEls = Array.from(document.body.querySelectorAll('*'));
-    const MAX_FOREGROUND = 120;
-    const MAX_CONTAINER_SLABS = 18;
+    const MAX_FOREGROUND = isNarrow ? 75 : 110;
+    const MAX_CONTAINER_SLABS = 10;
 
     for (const el of allEls) {
       if (foregroundItems.length >= MAX_FOREGROUND) break;
@@ -218,26 +223,24 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
       const rect = el.getBoundingClientRect();
       if (rect.width < 6 || rect.height < 6) continue;
-      if (rect.bottom < -30 || rect.top > vh + 100 || rect.right < -30 || rect.left > vw + 30) continue;
+      if (rect.bottom < -20 || rect.top > vh + 80 || rect.right < -20 || rect.left > vw + 20) continue;
 
-      // Skip full-page wrappers for foreground selection, but capture styled panels as background slabs
-      const isHuge = rect.width > vw * 0.88 && rect.height > vh * 0.65;
+      const isFullScreenWrapper = rect.width > vw * 0.92 && rect.height > vh * 0.6;
       const childCount = el.children.length;
 
       if (ATOMIC_TAGS.has(tag)) {
-        // Avoid giant container-sized headings/iframes
-        if (rect.width <= vw * 0.92 && rect.height <= vh * 0.72) {
+        if (!isFullScreenWrapper) {
           chosenSet.add(el);
           foregroundItems.push({ el, snap: copyEssentialStyles(el, cs, rect), zIndex: 20 });
         }
         continue;
       }
 
-      if (isHuge) continue;
+      if (isFullScreenWrapper) continue;
 
-      // If element has visible background/border AND has multiple children, extract its background shell as a falling slab!
-      if (childCount > 0 && hasVisualBox(cs) && bgSlabs.length < 6 + MAX_CONTAINER_SLABS) {
-        if (rect.width >= 48 && rect.height >= 28 && rect.width <= vw * 0.85 && rect.height <= vh * 0.55) {
+      // Capture styled containers (cards/navbars/search boxes) as background shards in CAT_BG
+      if (childCount > 0 && hasVisualBox(cs) && bgSlabs.length < 4 + MAX_CONTAINER_SLABS) {
+        if (rect.width >= 44 && rect.height >= 26 && rect.width <= vw * 0.92 && rect.height <= vh * 0.5) {
           const slab = document.createElement('div');
           slab.style.backgroundColor = cs.backgroundColor;
           slab.style.backgroundImage = cs.backgroundImage;
@@ -252,22 +255,16 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
           slab.style.opacity = cs.opacity;
           bgSlabs.push({
             el: slab,
-            isSlab: true,
             zIndex: 5,
-            rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+            rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+            baseScale: 0.62
           });
         }
-        // Keep descending into children so buttons & text inside the card also fall individually!
         continue;
       }
 
-      // Leaf or small self-contained component (e.g. button-like <a>, <p>, <li>, <span>, badge)
-      const hasOnlyInlineOrEmpty = childCount === 0 || (
-        el.querySelectorAll('div,section,article,header,footer,nav,ul,ol,table,form,img,video,iframe,button,input').length === 0 &&
-        rect.height <= 160 && rect.width <= vw * 0.78
-      );
-
-      if (hasOnlyInlineOrEmpty && LEAF_CANDIDATES.has(tag)) {
+      const hasBlockDescendants = el.querySelectorAll('div,section,article,header,footer,nav,ul,ol,table,form,img,video,iframe,button,input,textarea,select,svg').length > 0;
+      if (!hasBlockDescendants && LEAF_CANDIDATES.has(tag)) {
         const text = (el.innerText || el.textContent || '').trim();
         if (text.length > 0 || hasVisualBox(cs)) {
           chosenSet.add(el);
@@ -276,13 +273,52 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       }
     }
 
-    // 3) Create the fixed monochrome void & physics stage
+    // 3) Proportional Auto-Scaling Calculation (per-element cap + global density budget)
+    // Ensures NO component is too large to tumble/rotate and the viewport always has >60% free air!
+    const maxElemW = vw * (isNarrow ? 0.52 : 0.38);
+    const maxElemH = vh * (isNarrow ? 0.22 : 0.26);
+
+    let totalFgArea = 0;
+    for (const item of foregroundItems) {
+      const r = item.snap.rect;
+      const s = Math.min(1, maxElemW / r.width, maxElemH / r.height);
+      item.scale = Math.max(0.32, s);
+      totalFgArea += (r.width * item.scale) * (r.height * item.scale);
+    }
+
+    // Global crowd-control proportional shrink if total foreground area > 34% of viewport
+    const maxTotalFgArea = viewportArea * 0.34;
+    if (totalFgArea > maxTotalFgArea && totalFgArea > 0) {
+      const crowdFactor = Math.max(0.45, Math.sqrt(maxTotalFgArea / totalFgArea));
+      for (const item of foregroundItems) {
+        item.scale = Math.max(0.28, item.scale * crowdFactor);
+      }
+    }
+
+    // Same proportional scaling for background shards so they never jam either
+    const maxBgW = vw * 0.42;
+    const maxBgH = vh * 0.28;
+    let totalBgArea = 0;
+    for (const slab of bgSlabs) {
+      const r = slab.rect;
+      const s = Math.min(slab.baseScale || 0.55, maxBgW / r.width, maxBgH / r.height);
+      slab.scale = Math.max(0.26, s);
+      totalBgArea += (r.width * slab.scale) * (r.height * slab.scale);
+    }
+    const maxTotalBgArea = viewportArea * 0.32;
+    if (totalBgArea > maxTotalBgArea && totalBgArea > 0) {
+      const bgCrowd = Math.max(0.45, Math.sqrt(maxTotalBgArea / totalBgArea));
+      for (const slab of bgSlabs) {
+        slab.scale = Math.max(0.22, slab.scale * bgCrowd);
+      }
+    }
+
+    // 4) Create the fixed monochrome void & physics stage
     const stage = document.createElement('div');
     stage.id = '__agy_stage';
     stage.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;overflow:hidden;pointer-events:none;z-index:2147483640;background:#f4f4f5;background-image:radial-gradient(rgba(0,0,0,0.09) 1px,transparent 1px);background-size:24px 24px;';
     document.body.appendChild(stage);
 
-    // Hide original DOM siblings so no ghost duplicates remain
     for (const child of Array.from(document.body.children)) {
       if (child === stage) continue;
       child.style.setProperty('visibility', 'hidden', 'important');
@@ -292,22 +328,27 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     document.body.style.setProperty('overflow', 'hidden', 'important');
     document.body.style.setProperty('background', '#f4f4f5', 'important');
 
-    // 4) Build Matter.js Engine & Walls
+    // 5) Build Matter.js Engine & Walls
     const engine = Engine.create({
       gravity: { x: DIRS[0].x, y: DIRS[0].y, scale: 0.0012 }
     });
     const world = engine.world;
 
-    const WALL_T = 140;
+    const WALL_T = 160;
     let walls = [];
     function buildWalls(w, h) {
       if (walls.length) World.remove(world, walls);
-      const opts = { isStatic: true, restitution: 0.35, friction: 0.5 };
+      const opts = {
+        isStatic: true,
+        restitution: 0.42,
+        friction: 0.35,
+        collisionFilter: { category: CAT_WALL, mask: CAT_BG | CAT_FG }
+      };
       walls = [
-        Bodies.rectangle(w / 2, h + WALL_T / 2, w + WALL_T * 2, WALL_T, opts), // bottom
-        Bodies.rectangle(w / 2, -WALL_T / 2, w + WALL_T * 2, WALL_T, opts),    // top
-        Bodies.rectangle(-WALL_T / 2, h / 2, WALL_T, h + WALL_T * 2, opts),    // left
-        Bodies.rectangle(w + WALL_T / 2, h / 2, WALL_T, h + WALL_T * 2, opts)  // right
+        Bodies.rectangle(w / 2, h + WALL_T / 2, w + WALL_T * 2, WALL_T, opts),
+        Bodies.rectangle(w / 2, -WALL_T / 2, w + WALL_T * 2, WALL_T, opts),
+        Bodies.rectangle(-WALL_T / 2, h / 2, WALL_T, h + WALL_T * 2, opts),
+        Bodies.rectangle(w + WALL_T / 2, h / 2, WALL_T, h + WALL_T * 2, opts)
       ];
       World.add(world, walls);
     }
@@ -315,12 +356,15 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
     const dynamicPairs = [];
 
-    function addPhysicsPiece(el, rect, zIndex, isBg) {
-      // Clamp physics box size so huge tiles still tumble nicely and tiny icons don't tunnel
-      const w = Math.max(16, Math.min(rect.width, vw * 0.78));
-      const h = Math.max(16, Math.min(rect.height, vh * 0.52));
-      const cx = Math.max(w / 2 + 2, Math.min(vw - w / 2 - 2, rect.left + rect.width / 2));
-      const cy = Math.max(h / 2 + 2, Math.min(vh - h / 2 - 2, rect.top + rect.height / 2));
+    function addPhysicsPiece(el, rect, scale, zIndex, isBg) {
+      const visW = rect.width * scale;
+      const visH = rect.height * scale;
+      const physW = Math.max(16, visW);
+      const physH = Math.max(16, visH);
+
+      const pad = 6;
+      const cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, rect.left + rect.width / 2));
+      const cy = Math.max(physH / 2 + pad, Math.min(vh - physH / 2 - pad, rect.top + rect.height / 2));
 
       el.style.position = 'fixed';
       el.style.left = '0px';
@@ -342,49 +386,54 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
       stage.appendChild(el);
 
-      const body = Bodies.rectangle(cx, cy, w, h, {
-        restitution: isBg ? 0.22 : 0.34,
-        friction: 0.42,
-        frictionAir: isBg ? 0.018 : 0.011,
-        density: isBg ? 0.0022 : 0.0014,
-        chamfer: { radius: Math.min(4, w / 5, h / 5) }
+      const body = Bodies.rectangle(cx, cy, physW, physH, {
+        restitution: isBg ? 0.3 : 0.42,
+        friction: 0.32,
+        frictionAir: isBg ? 0.015 : 0.008,
+        density: isBg ? 0.0018 : 0.0014,
+        chamfer: { radius: Math.min(5, physW / 5, physH / 5) },
+        collisionFilter: {
+          category: isBg ? CAT_BG : CAT_FG,
+          mask: CAT_WALL | (isBg ? CAT_BG : CAT_FG)
+        }
       });
 
-      // Slight organic initial tumble
-      Body.setAngularVelocity(body, (Math.random() - 0.5) * (isBg ? 0.02 : 0.05));
-      Body.setVelocity(body, { x: (Math.random() - 0.5) * 1.4, y: Math.random() * 0.8 });
+      // Lively initial tumble & dispersion so stacked items separate smoothly
+      Body.setAngularVelocity(body, (Math.random() - 0.5) * (isBg ? 0.04 : 0.09));
+      Body.setVelocity(body, {
+        x: (Math.random() - 0.5) * 3.2,
+        y: (Math.random() - 0.3) * 2.0
+      });
 
       World.add(world, body);
       dynamicPairs.push({
         el,
         body,
-        halfW: rect.width / 2,
-        halfH: rect.height / 2
+        scale,
+        halfOrigW: rect.width / 2,
+        halfOrigH: rect.height / 2
       });
     }
 
-    // Mount background slabs first
     for (const slab of bgSlabs) {
-      addPhysicsPiece(slab.el, slab.rect, slab.zIndex, true);
+      addPhysicsPiece(slab.el, slab.rect, slab.scale, slab.zIndex, true);
     }
 
-    // Mount foreground elements with snapshotted styles
     for (const item of foregroundItems) {
-      const { el, snap, zIndex } = item;
+      const { el, snap, zIndex, scale } = item;
       for (const [k, v] of Object.entries(snap)) {
         if (k === 'rect') continue;
         try { el.style[k] = v; } catch (_) {}
       }
-      addPhysicsPiece(el, snap.rect, zIndex, false);
+      addPhysicsPiece(el, snap.rect, scale, zIndex, false);
     }
 
-    // 5) Interaction Layer: Click = Random 4-way Gravity Flip, Drag = Gravity Center Attractor
+    // 6) Interaction Layer: Click = Random 4-way Gravity Flip, Drag = Gravity Center Attractor
     const layer = document.createElement('div');
     layer.id = '__agy_layer';
     layer.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483645;cursor:grab;touch-action:none;background:transparent;';
     document.body.appendChild(layer);
 
-    // Monochrome Gravity Well visual reticle
     const well = document.createElement('div');
     well.id = '__agy_well';
     well.style.cssText = 'position:fixed;left:0;top:0;width:96px;height:96px;margin-left:-48px;margin-top:-48px;pointer-events:none;z-index:2147483646;opacity:0;transition:opacity 0.14s ease;will-change:transform;';
@@ -426,12 +475,11 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       engine.gravity.x = dir.x;
       engine.gravity.y = dir.y;
 
-      // Wake up and kick bodies so the gravity reversal feels instant and punchy
       for (const pair of dynamicPairs) {
         Body.setSleeping(pair.body, false);
         Body.applyForce(pair.body, pair.body.position, {
-          x: dir.x * pair.body.mass * 0.0022,
-          y: dir.y * pair.body.mass * 0.0022
+          x: dir.x * pair.body.mass * 0.0028,
+          y: dir.y * pair.body.mass * 0.0028
         });
       }
 
@@ -479,7 +527,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         if (isPointerDown && !isAttracting) {
           activateAttractor(pointerX, pointerY);
         }
-      }, 190);
+      }, 150);
     });
 
     layer.addEventListener('pointermove', function (e) {
@@ -488,7 +536,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       pointerX = e.clientX;
       pointerY = e.clientY;
       const dist = Math.hypot(pointerX - downX, pointerY - downY);
-      if (!isAttracting && dist > 8) {
+      if (!isAttracting && dist > 6) {
         clearTimeout(holdTimer);
         activateAttractor(pointerX, pointerY);
       }
@@ -513,34 +561,29 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     layer.addEventListener('pointerup', handlePointerEnd);
     layer.addEventListener('pointercancel', handlePointerEnd);
 
-    // Continuous gravitational pull toward dragged point
     Events.on(engine, 'beforeUpdate', function () {
       if (!isAttracting) return;
       for (const pair of dynamicPairs) {
         const b = pair.body;
         const dx = pointerX - b.position.x;
         const dy = pointerY - b.position.y;
-        const distSq = dx * dx + dy * dy;
-        const dist = Math.sqrt(distSq) || 1;
+        const dist = Math.hypot(dx, dy) || 1;
 
-        // Smooth central gravity well force
-        const strength = Math.min(0.022, (0.00058 * b.mass) * (1 + 240 / Math.max(dist, 36)));
+        const strength = Math.min(0.026, (0.00068 * b.mass) * (1 + 260 / Math.max(dist, 34)));
         Body.applyForce(b, b.position, {
           x: (dx / dist) * strength,
           y: (dy / dist) * strength
         });
 
-        // Gentle core damping so objects cluster tightly around cursor instead of slingshotting
-        if (dist < 110) {
+        if (dist < 105) {
           Body.setVelocity(b, {
-            x: b.velocity.x * 0.92,
-            y: b.velocity.y * 0.92
+            x: b.velocity.x * 0.91,
+            y: b.velocity.y * 0.91
           });
         }
       }
     });
 
-    // Listen for parent commands (e.g. clicking gravity direction button in floating dock)
     window.addEventListener('message', function (e) {
       if (!e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'agy:flip') {
@@ -548,12 +591,10 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       }
     });
 
-    // Handle viewport resize
     window.addEventListener('resize', function () {
       buildWalls(window.innerWidth, window.innerHeight);
     });
 
-    // Notify parent we're live!
     notifyParent({
       type: 'agy:ready',
       count: dynamicPairs.length,
@@ -561,7 +602,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       label: DIRS[currentDirIdx].label
     });
 
-    // 6) 60 FPS Render Loop
     let lastTime = performance.now();
     function tick(now) {
       const delta = Math.min(32, Math.max(8, now - lastTime));
@@ -570,9 +610,12 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
       for (let i = 0; i < dynamicPairs.length; i++) {
         const p = dynamicPairs[i];
-        const x = p.body.position.x - p.halfW;
-        const y = p.body.position.y - p.halfH;
-        p.el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0) rotate(' + p.body.angle.toFixed(4) + 'rad)';
+        const x = p.body.position.x - p.halfOrigW;
+        const y = p.body.position.y - p.halfOrigH;
+        p.el.style.transform =
+          'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0) ' +
+          'rotate(' + p.body.angle.toFixed(4) + 'rad) ' +
+          'scale(' + p.scale.toFixed(3) + ')';
       }
 
       requestAnimationFrame(tick);
@@ -580,20 +623,18 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     requestAnimationFrame(tick);
   }
 
-  // Give user a short beat (~450ms) to see the intact website before gravity kicks in
   let triggered = false;
   function scheduleStart() {
     if (triggered) return;
     triggered = true;
-    setTimeout(startPhysics, 450);
+    setTimeout(startPhysics, 420);
   }
 
   if (document.readyState === 'complete') {
     scheduleStart();
   } else {
     window.addEventListener('load', scheduleStart, { once: true });
-    // Fallback in case some third-party image hangs
-    setTimeout(scheduleStart, 1100);
+    setTimeout(scheduleStart, 1000);
   }
 })();
 `;
