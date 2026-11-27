@@ -126,6 +126,73 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     return snap;
   }
 
+  function waitForAllResources() {
+    return new Promise(function (resolve) {
+      let settled = false;
+      function done() {
+        if (settled) return;
+        settled = true;
+        resolve();
+      }
+
+      // Safety cap (6.5s) so a hung third-party tracking pixel never blocks forever
+      const maxTimer = setTimeout(done, 6500);
+
+      function checkImagesAndFonts() {
+        const imgs = Array.from(document.querySelectorAll('img')).filter(function (img) {
+          const src = img.currentSrc || img.getAttribute('src') || '';
+          return src && !src.startsWith('data:image/gif');
+        }).slice(0, 48);
+
+        let total = imgs.length;
+        let loaded = 0;
+
+        function report() {
+          if (total > 0) {
+            notifyParent({ type: 'agy:load_progress', loaded, total });
+          }
+        }
+
+        const imgPromises = imgs.map(function (img) {
+          if (img.complete) {
+            loaded++;
+            return Promise.resolve();
+          }
+          return new Promise(function (res) {
+            let called = false;
+            function fin() {
+              if (called) return;
+              called = true;
+              loaded++;
+              report();
+              res();
+            }
+            img.addEventListener('load', fin, { once: true });
+            img.addEventListener('error', fin, { once: true });
+            setTimeout(fin, 4500);
+          });
+        });
+
+        report();
+
+        const fontsReady = (document.fonts && document.fonts.ready)
+          ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))])
+          : Promise.resolve();
+
+        Promise.all([Promise.all(imgPromises), fontsReady]).then(function () {
+          clearTimeout(maxTimer);
+          done();
+        });
+      }
+
+      if (document.readyState === 'complete') {
+        checkImagesAndFonts();
+      } else {
+        window.addEventListener('load', checkImagesAndFonts, { once: true });
+      }
+    });
+  }
+
   function startPhysics() {
     if (window.__AGY_STARTED__) return;
     if (typeof window.Matter === 'undefined') {
@@ -143,7 +210,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     const MAX_SCAN_Y = vh * 8;
     wrapLooseTextNodes(document.body, vw, MAX_SCAN_Y);
 
-    // Note: Do NOT include PICTURE here so we grab the actual <img> inside <picture>!
     const MEDIA_TAGS = new Set([
       'IMG', 'SVG', 'VIDEO', 'CANVAS', 'FIGURE'
     ]);
@@ -231,14 +297,12 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
         const cs = window.getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-        // Note: Allow low-opacity lazy images on sites like Apple that fade-in via JS!
         const isImgTag = tag === 'IMG';
         if (!isImgTag && parseFloat(cs.opacity) < 0.05) continue;
 
         const rect = el.getBoundingClientRect();
         if (rect.width < 6 || rect.height < 6) continue;
         if (rect.bottom < -20 || rect.top > maxY) continue;
-        // Skip elements completely off-screen horizontally (unless huge centered banner img)
         if (rect.right < -20 || rect.left > vw + 20) continue;
 
         const hasBgImg = cs.backgroundImage && cs.backgroundImage !== 'none';
@@ -251,7 +315,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
           if (isImgTag) {
             const src = el.currentSrc || el.getAttribute('src') || '';
             if (!src || src.startsWith('data:image/gif')) continue;
-            // Deduplicate identical stacked desktop/mobile duplicate hero images
+            if (el.naturalWidth === 0 && el.complete) continue;
             if (seenImgSrc.has(src)) continue;
             seenImgSrc.add(src);
           }
@@ -261,8 +325,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
           chosenSet.add(el);
           const snap = copyEssentialStyles(el, cs, rect);
           snap.opacity = '1';
-          // Normalize ultra-wide centered hero banners (like Apple's 3008px wide imgs) into crisp framed cards!
-          if (isImgTag && (rect.width > vw * 1.1 || rect.height > vh * 0.65)) {
+          if (isImgTag && (rect.width > vw * 1.05 || rect.height > vh * 0.62)) {
             const natW = el.naturalWidth || rect.width;
             const natH = el.naturalHeight || rect.height;
             const aspect = Math.max(0.65, Math.min(1.85, natW / Math.max(1, natH)));
@@ -331,20 +394,17 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       }
     }
 
-    // Pass A: First screen (exact original positions)
     collectPass(vh + 80, MAX_FOREGROUND, false);
 
-    // Pass B: Prioritize grabbing real product images/media across the page so image-rich sites look full!
     if (foregroundItems.length < MAX_FOREGROUND) {
       collectPass(MAX_SCAN_Y, Math.min(MAX_FOREGROUND, foregroundItems.length + 18), true);
     }
 
-    // Pass C: Fill remaining slots with buttons, headings, and text from deeper sections
     if (foregroundItems.length < TARGET_MIN_ITEMS) {
       collectPass(MAX_SCAN_Y, TARGET_MIN_ITEMS, false);
     }
 
-    // 3) Proportional Auto-Scaling Calculation (per-element cap + global density budget)
+    // 3) Proportional Auto-Scaling Calculation
     const maxElemW = vw * (isNarrow ? 0.46 : 0.34);
     const maxElemH = vh * (isNarrow ? 0.20 : 0.24);
 
@@ -671,7 +731,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       }
     });
 
-    // Receive commands & real-time motion sensor gravity from parent shell
     window.addEventListener('message', function (e) {
       if (!e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'agy:flip') {
@@ -738,18 +797,10 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     requestAnimationFrame(tick);
   }
 
-  let triggered = false;
-  function scheduleStart() {
-    if (triggered) return;
-    triggered = true;
-    setTimeout(startPhysics, 550);
-  }
-
-  if (document.readyState === 'complete') {
-    scheduleStart();
-  } else {
-    window.addEventListener('load', scheduleStart, { once: true });
-    setTimeout(scheduleStart, 1400);
-  }
+  // Wait until target page CSS, fonts, and images are fully loaded, then fade out parent mask and drop!
+  waitForAllResources().then(function () {
+    notifyParent({ type: 'agy:resources_loaded' });
+    setTimeout(startPhysics, 520);
+  });
 })();
 `;
