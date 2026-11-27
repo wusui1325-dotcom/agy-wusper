@@ -147,7 +147,7 @@ async function handleProxy(request, origin, ctx) {
 
   const cache = caches.default;
   const cacheKey = new Request(
-    `${origin}/__agy_cache_v6?url=${encodeURIComponent(targetUrl.href)}`,
+    `${origin}/__agy_cache_v7?url=${encodeURIComponent(targetUrl.href)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);
@@ -189,6 +189,7 @@ async function handleProxy(request, origin, ctx) {
     rawHtml = `${rawHtml}<body></body>`;
   }
 
+  // Note: Uncloak :not(:defined) Web Components (used by Microsoft, etc.) so stripped-JS pages still render fully!
   const lockCss = `<style id="__agy_lock_css">
     html, body {
       overflow: hidden !important;
@@ -198,6 +199,10 @@ async function handleProxy(request, origin, ctx) {
       -webkit-user-select: none !important;
       touch-action: none !important;
     }
+    :not(:defined) {
+      visibility: visible !important;
+      opacity: 1 !important;
+    }
     a, button, input, select, textarea, label, summary, [role="button"], [tabindex] {
       pointer-events: none !important;
       cursor: default !important;
@@ -205,7 +210,7 @@ async function handleProxy(request, origin, ctx) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=6"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=7"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -229,8 +234,6 @@ async function handleProxy(request, origin, ctx) {
         }
       }
     })
-    // CRITICAL: Remove 1x1 blank lazy-load <source data-empty> placeholders (used by Apple.com & many modern sites!)
-    // so the real <img src="..."> inside <picture> actually loads without requiring target site JS!
     .on('source', {
       element(el) {
         const srcset = (el.getAttribute('srcset') || '').trim();
@@ -351,7 +354,7 @@ export default {
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 6 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 7 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
