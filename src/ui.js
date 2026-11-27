@@ -131,18 +131,20 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       cursor: wait;
     }
 
-    /* ===== Loading Overlay ===== */
+    /* ===== Translucent Frosted Loading Overlay ===== */
     #loading {
       position: fixed;
       inset: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(255, 255, 255, 0.92);
+      background: rgba(255, 255, 255, 0.62);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
       z-index: 35;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.24s var(--ease);
+      transition: opacity 0.32s var(--ease);
     }
 
     #loading.visible {
@@ -157,7 +159,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       padding: 14px 24px;
       border-radius: var(--radius-pill);
       border: 1.5px solid var(--ink);
-      background: var(--bg);
+      background: rgba(255, 255, 255, 0.96);
       color: var(--ink);
       font-size: 14px;
       font-weight: 600;
@@ -165,7 +167,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     }
 
     .spin {
-      animation: spin 1s linear infinite;
+      animation: spin 0.95s linear infinite;
     }
 
     @keyframes spin {
@@ -483,7 +485,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
     </form>
   </main>
 
-  <!-- Loading Pill -->
+  <!-- Translucent Loading Overlay (stays visible while target site resources load) -->
   <div id="loading" aria-live="polite">
     <div class="loading-pill">
       <svg class="spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -648,10 +650,12 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       let currentUrl = '';
       let lastHtml = '';
       let hintTimer = null;
+      let loadFallbackTimer = null;
 
-      // ===== Motion / Shake Gravity Sensor State =====
+      // ===== Motion / Shake Gravity Sensor State (devicemotion + deviceorientation dual-mode) =====
       let sensorOn = false;
-      let sensorReceived = false;
+      let motionReceived = false;
+      let orientReceived = false;
       let smoothGx = 0;
       let smoothGy = 1.35;
       let lastSendTs = 0;
@@ -675,47 +679,59 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }, duration || 3400);
       }
 
+      function emitGravityVector(rawGx, rawGy, shakeX, shakeY) {
+        const now = performance.now();
+        if (now - lastSendTs < 24) return;
+        lastSendTs = now;
+
+        smoothGx = smoothGx * 0.56 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.44;
+        smoothGy = smoothGy * 0.56 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.44;
+
+        postToStage({
+          type: 'agy:sensor_data',
+          gx: smoothGx,
+          gy: smoothGy,
+          shakeX: shakeX || 0,
+          shakeY: shakeY || 0
+        });
+
+        if (Math.hypot(smoothGx, smoothGy) > 0.16) {
+          const deg = Math.atan2(smoothGy, smoothGx) * (180 / Math.PI) - 90;
+          dirArrow.style.transform = 'rotate(' + deg.toFixed(1) + 'deg)';
+        }
+      }
+
       function onDeviceMotion(e) {
         if (!sensorOn) return;
         const ag = e.accelerationIncludingGravity;
         if (!ag || (ag.x == null && ag.y == null)) return;
-        sensorReceived = true;
-
-        const now = performance.now();
-        if (now - lastSendTs < 24) return;
-        lastSendTs = now;
+        motionReceived = true;
 
         const ax = ag.x || 0;
         const ay = ag.y || 0;
 
         // Normalize Android vs iOS accelerationIncludingGravity axis signs
-        // Screen +x = right, +y = down
         const rawGx = isIOS ? (ax / 9.8) * 1.65 : (-ax / 9.8) * 1.65;
         const rawGy = isIOS ? (-ay / 9.8) * 1.65 : (ay / 9.8) * 1.65;
 
-        smoothGx = smoothGx * 0.58 + Math.max(-2.6, Math.min(2.6, rawGx)) * 0.42;
-        smoothGy = smoothGy * 0.58 + Math.max(-2.6, Math.min(2.6, rawGy)) * 0.42;
-
-        // Linear acceleration for shake impulse!
         const lin = e.acceleration || {};
         const lx = lin.x || 0;
         const ly = lin.y || 0;
         const shakeX = isIOS ? lx : -lx;
         const shakeY = isIOS ? -ly : ly;
 
-        postToStage({
-          type: 'agy:sensor_data',
-          gx: smoothGx,
-          gy: smoothGy,
-          shakeX,
-          shakeY
-        });
+        emitGravityVector(rawGx, rawGy, shakeX, shakeY);
+      }
 
-        // Rotate dock arrow live with tilt/shake direction
-        if (Math.hypot(smoothGx, smoothGy) > 0.18) {
-          const deg = Math.atan2(smoothGy, smoothGx) * (180 / Math.PI) - 90;
-          dirArrow.style.transform = 'rotate(' + deg.toFixed(1) + 'deg)';
-        }
+      function onDeviceOrientation(e) {
+        if (!sensorOn || motionReceived) return;
+        if (e.beta == null && e.gamma == null) return;
+        orientReceived = true;
+
+        const rad = Math.PI / 180;
+        const gx = Math.sin((e.gamma || 0) * rad) * 1.65;
+        const gy = Math.sin((e.beta || 0) * rad) * 1.65;
+        emitGravityVector(gx, gy, 0, 0);
       }
 
       function setSensorUI(active) {
@@ -733,6 +749,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       function disableSensor() {
         if (!sensorOn) return;
         window.removeEventListener('devicemotion', onDeviceMotion);
+        window.removeEventListener('deviceorientation', onDeviceOrientation);
         setSensorUI(false);
       }
 
@@ -743,36 +760,33 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
           return;
         }
 
-        if (typeof window.DeviceMotionEvent === 'undefined') {
-          showToast('目前裝置不支援搖晃／傾斜感測器，請用手機開啟', 3200);
-          return;
-        }
-
-        // iOS 13+ requires explicit user-gesture permission
-        if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
+        // Only iOS Safari strictly requires DeviceMotionEvent.requestPermission();
+        // on Android Chrome calling it or failing it should NOT block standard listeners!
+        if (isIOS && typeof window.DeviceMotionEvent !== 'undefined' && typeof window.DeviceMotionEvent.requestPermission === 'function') {
           try {
             const perm = await window.DeviceMotionEvent.requestPermission();
             if (perm !== 'granted') {
-              showToast('未取得動作與方向權限，無法開啟體感重力', 3000);
+              showToast('請在 Safari 允許「動作與方向存取」權限', 3200);
               return;
             }
           } catch (_) {
-            showToast('裝置拒絕體感權限請求', 3000);
+            showToast('iOS 拒絕動作權限，請重新整理後再試', 3200);
             return;
           }
         }
 
-        sensorReceived = false;
+        motionReceived = false;
+        orientReceived = false;
         setSensorUI(true);
-        window.addEventListener('devicemotion', onDeviceMotion);
-        showToast('體感重力已開啟：傾斜或搖晃裝置控制重力！', 2800);
+        window.addEventListener('devicemotion', onDeviceMotion, true);
+        window.addEventListener('deviceorientation', onDeviceOrientation, true);
+        showToast('體感重力已開啟：傾斜或搖晃手機控制重力！', 2800);
 
-        // Verify sensor actually emits data (helpful feedback on desktop browsers)
         setTimeout(() => {
-          if (sensorOn && !sensorReceived) {
-            showToast('未偵測到裝置動作感測器（建議使用手機體驗）', 3200);
+          if (sensorOn && !motionReceived && !orientReceived) {
+            showToast('尚未收到感測器訊號，請試著晃動手機或確認瀏覽器設定', 3500);
           }
-        }, 1200);
+        }, 1800);
       }
 
       function pick(arr) {
@@ -797,6 +811,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       }
 
       function showError(msg, detail) {
+        clearTimeout(loadFallbackTimer);
         loading.classList.remove('visible');
         errorTitle.textContent = msg;
         errorSub.textContent = detail || '';
@@ -808,6 +823,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       }
 
       function goHome() {
+        clearTimeout(loadFallbackTimer);
         disableSensor();
         hideError();
         loading.classList.remove('visible');
@@ -826,10 +842,15 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       }
 
       function mountHtml(html, finalHost, url) {
+        clearTimeout(loadFallbackTimer);
         lastHtml = html;
         dockDomain.textContent = finalHost;
         dirArrow.style.transform = 'rotate(0deg)';
         dirText.textContent = sensorOn ? '遙感中' : '向下';
+
+        // Keep translucent frosted loading mask visible while target site images/styles finish loading!
+        loadingText.textContent = '正在等待頁面資源完整載入...';
+        loading.classList.add('visible');
 
         stageFrame.srcdoc = '';
         requestAnimationFrame(() => {
@@ -839,13 +860,15 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         landing.classList.add('hidden');
         stageWrap.classList.add('active');
         dock.classList.add('visible');
-        loading.classList.remove('visible');
+
+        // Safety fallback to hide loading overlay if iframe message never arrives
+        loadFallbackTimer = setTimeout(() => {
+          loading.classList.remove('visible');
+        }, 7200);
 
         try {
           history.replaceState(null, '', '/?url=' + encodeURIComponent(url));
         } catch (_) {}
-
-        showToast(DEFAULT_HINT_HTML, 4200);
       }
 
       async function loadSite(rawInput) {
@@ -929,8 +952,18 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       const ROT_MAP = { down: 0, left: 90, up: 180, right: 270 };
       window.addEventListener('message', function (e) {
         if (!e.data || typeof e.data !== 'object') return;
-        if (e.data.type === 'agy:ready' && sensorOn) {
-          postToStage({ type: 'agy:sensor_toggle', enabled: true });
+        if (e.data.type === 'agy:load_progress') {
+          loadingText.textContent = '正在載入網頁資源 (' + e.data.loaded + '/' + e.data.total + ')...';
+        } else if (e.data.type === 'agy:resources_loaded') {
+          clearTimeout(loadFallbackTimer);
+          loading.classList.remove('visible');
+          showToast(DEFAULT_HINT_HTML, 4000);
+        } else if (e.data.type === 'agy:ready') {
+          clearTimeout(loadFallbackTimer);
+          loading.classList.remove('visible');
+          if (sensorOn) {
+            postToStage({ type: 'agy:sensor_toggle', enabled: true });
+          }
         } else if (e.data.type === 'agy:gravity' && !sensorOn) {
           const deg = ROT_MAP[e.data.dir] || 0;
           dirArrow.style.transform = 'rotate(' + deg + 'deg)';
