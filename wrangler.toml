@@ -1,0 +1,7 @@
+name = "agy-wusper"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+routes = [
+  { pattern = "agy.wusper.com", custom_domain = true }
+]
