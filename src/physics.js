@@ -58,6 +58,30 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
            cs.borderBottomStyle !== 'none' || cs.borderLeftStyle !== 'none';
   }
 
+  function isDecorativeGlowLayer(el, cs, rect) {
+    const bgImg = (cs.backgroundImage || '').toLowerCase();
+    const hasText = !!(el.innerText || el.textContent || '').trim();
+    const hasRealMedia = el.tagName === 'IMG' || el.tagName === 'SVG' || el.tagName === 'CANVAS' || el.tagName === 'VIDEO' || !!el.querySelector('img,svg,canvas,video');
+    if (!hasText && !hasRealMedia) {
+      // Pure CSS gradient/blur glow rings (like Google AI Mode's spinning conic-gradient border)
+      if (bgImg.includes('conic-gradient') || (cs.filter && cs.filter.includes('blur('))) {
+        return true;
+      }
+      // Any empty element overflowing an overflow:hidden/clip parent (clipped shimmer/halo effect)
+      let p = el.parentElement;
+      for (let d = 0; d < 4 && p && p !== document.body; d++, p = p.parentElement) {
+        const pcs = window.getComputedStyle(p);
+        if (pcs.overflow === 'hidden' || pcs.overflow === 'clip' || pcs.overflowX === 'hidden' || pcs.overflowY === 'hidden') {
+          const pr = p.getBoundingClientRect();
+          if (pr.width > 0 && pr.height > 0 && (rect.width > pr.width * 1.45 || rect.height > pr.height * 1.45)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   function hasVisualBox(cs) {
     return !isTransparent(cs.backgroundColor) ||
            (cs.backgroundImage && cs.backgroundImage !== 'none') ||
@@ -304,9 +328,12 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         if (rect.bottom < -20 || rect.top > maxY) continue;
         if (rect.right < -20 || rect.left > vw + 20) continue;
 
+        if (isDecorativeGlowLayer(el, cs, rect)) continue;
+
         const hasBgImg = cs.backgroundImage && cs.backgroundImage !== 'none';
         const isRoleImg = el.getAttribute('role') === 'img';
-        const isMedia = MEDIA_TAGS.has(tag) || isRoleImg || (el.children.length === 0 && hasBgImg);
+        const isRoleBtn = el.getAttribute('role') === 'button';
+        const isMedia = MEDIA_TAGS.has(tag) || isRoleImg || (el.children.length === 0 && hasBgImg && !cs.backgroundImage.toLowerCase().includes('gradient'));
 
         if (mediaOnly && !isMedia) continue;
 
@@ -348,7 +375,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
 
         const childCount = el.children.length;
 
-        if (ATOMIC_TAGS.has(tag)) {
+        if (ATOMIC_TAGS.has(tag) || isRoleBtn) {
           chosenSet.add(el);
           const snap = copyEssentialStyles(el, cs, rect);
           const fromBelow = rect.top > vh - 10;
