@@ -172,7 +172,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       to { transform: rotate(360deg); }
     }
 
-    /* ===== Quirky Not-Found Error Overlay ===== */
+    /* ===== Quirky Error Overlay ===== */
     #error-view {
       position: fixed;
       inset: 0;
@@ -301,7 +301,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       background: #ffffff;
     }
 
-    /* ===== Floating Monochrome Streamlined Dock (Only shown after entering site) ===== */
+    /* ===== Floating Monochrome Streamlined Dock ===== */
     #dock {
       position: fixed;
       top: 14px;
@@ -621,6 +621,15 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         '這個網址空空如也——連空氣阻力都抓不到半個位元組！'
       ];
 
+      const QUIRKY_RATE_LIMITED = [
+        '對面網站察覺我們想把它的按鈕摔到地上，緊急開啟防機器人結界（429 限流）！換個網站或稍後再試吧。',
+        '這個網站的保鑣攔住了我們的重力場（HTTP 429），不妨先試試 wikipedia.org 或 github.com！'
+      ];
+
+      const QUIRKY_BLOCKED = [
+        '對面網站設了反重力防護罩（HTTP 403），拒絕讓外部代理把它的頁面拆下來玩！'
+      ];
+
       const QUIRKY_INVALID = [
         '這串字看起來不像網址，比較像貓咪從鍵盤上優雅走過留下的傑作。',
         '請給我一個真正的網址（像 example.com），我沒辦法對純空氣施加重力！',
@@ -632,6 +641,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       ];
 
       let currentUrl = '';
+      let lastHtml = '';
       let hintTimer = null;
 
       function pick(arr) {
@@ -691,6 +701,29 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }, 4200);
       }
 
+      function mountHtml(html, finalHost, url) {
+        lastHtml = html;
+        dockDomain.textContent = finalHost;
+        dirArrow.style.transform = 'rotate(0deg)';
+        dirText.textContent = '向下';
+
+        stageFrame.srcdoc = '';
+        requestAnimationFrame(() => {
+          stageFrame.srcdoc = html;
+        });
+
+        landing.classList.add('hidden');
+        stageWrap.classList.add('active');
+        dock.classList.add('visible');
+        loading.classList.remove('visible');
+
+        try {
+          history.replaceState(null, '', '/?url=' + encodeURIComponent(url));
+        } catch (_) {}
+
+        showHint();
+      }
+
       async function loadSite(rawInput) {
         hideError();
         const url = normalizeUrl(rawInput);
@@ -723,6 +756,8 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
               const data = await res.json();
               if (data.detail) errDetail = data.detail;
               if (data.code === 'SELF_LOOP') customMsg = pick(QUIRKY_SELF);
+              else if (data.code === 'RATE_LIMITED') customMsg = pick(QUIRKY_RATE_LIMITED);
+              else if (data.code === 'BLOCKED') customMsg = pick(QUIRKY_BLOCKED);
             } catch (_) {}
             showError(customMsg || pick(QUIRKY_NOT_FOUND), parsed.hostname + ' · ' + errDetail);
             return;
@@ -733,21 +768,7 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
           let finalHost = parsed.hostname;
           try { finalHost = new URL(finalUrl).hostname; } catch (_) {}
 
-          dockDomain.textContent = finalHost;
-          dirArrow.style.transform = 'rotate(0deg)';
-          dirText.textContent = '向下';
-
-          stageFrame.srcdoc = html;
-          landing.classList.add('hidden');
-          stageWrap.classList.add('active');
-          dock.classList.add('visible');
-          loading.classList.remove('visible');
-
-          try {
-            history.replaceState(null, '', '/?url=' + encodeURIComponent(url));
-          } catch (_) {}
-
-          showHint();
+          mountHtml(html, finalHost, url);
         } catch (err) {
           showError(pick(QUIRKY_NOT_FOUND), parsed.hostname + ' · 連線中斷');
         } finally {
@@ -769,7 +790,11 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
       dockHome.addEventListener('click', goHome);
       dockUrl.addEventListener('click', goHome);
       dockReset.addEventListener('click', function () {
-        if (currentUrl) loadSite(currentUrl);
+        if (lastHtml && currentUrl) {
+          mountHtml(lastHtml, dockDomain.textContent, currentUrl);
+        } else if (currentUrl) {
+          loadSite(currentUrl);
+        }
       });
       dockFlip.addEventListener('click', function () {
         try {
@@ -777,7 +802,6 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         } catch (_) {}
       });
 
-      // Sync gravity HUD state from iframe physics engine
       const ROT_MAP = { down: 0, left: 90, up: 180, right: 270 };
       window.addEventListener('message', function (e) {
         if (!e.data || typeof e.data !== 'object') return;
@@ -792,7 +816,6 @@ export const MAIN_HTML = String.raw`<!DOCTYPE html>
         }
       });
 
-      // Support direct /?url=... shareable entry without 301 redirect
       const params = new URLSearchParams(location.search);
       const initialUrl = params.get('url');
       if (initialUrl) {
