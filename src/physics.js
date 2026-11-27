@@ -66,7 +66,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
            (cs.boxShadow && cs.boxShadow !== 'none');
   }
 
-  function wrapLooseTextNodes(root, vw, vh) {
+  function wrapLooseTextNodes(root, vw, maxScanY) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
     const toWrap = [];
     let node;
@@ -86,7 +86,7 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         const range = document.createRange();
         range.selectNodeContents(tn);
         const rect = range.getBoundingClientRect();
-        if (rect.width < 4 || rect.height < 4 || rect.bottom < -40 || rect.top > vh + 120 || rect.right < -40 || rect.left > vw + 40) {
+        if (rect.width < 4 || rect.height < 4 || rect.bottom < -40 || rect.top > maxScanY || rect.right < -40 || rect.left > vw + 40) {
           continue;
         }
         const span = document.createElement('span');
@@ -141,12 +141,20 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     const viewportArea = vw * vh;
     const isNarrow = vw < 640;
 
-    wrapLooseTextNodes(document.body, vw, vh);
+    // Scan deeper down the page (up to 6 viewports) so minimalist hero sites like Apple.com
+    // still pull in product photos, buttons, headings, and components from sections below!
+    const MAX_SCAN_Y = vh * 6;
+    wrapLooseTextNodes(document.body, vw, MAX_SCAN_Y);
+
+    const MEDIA_TAGS = new Set([
+      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'PICTURE', 'FIGURE'
+    ]);
 
     const ATOMIC_TAGS = new Set([
-      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'PICTURE', 'BUTTON', 'INPUT',
-      'SELECT', 'TEXTAREA', 'HR', 'IFRAME', 'CODE', 'PRE',
-      'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'AUDIO', 'METER', 'PROGRESS'
+      'IMG', 'SVG', 'VIDEO', 'CANVAS', 'PICTURE', 'FIGURE',
+      'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'HR', 'IFRAME',
+      'CODE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+      'AUDIO', 'METER', 'PROGRESS'
     ]);
 
     const LEAF_CANDIDATES = new Set([
@@ -178,7 +186,6 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
       ? bodyCS.backgroundImage
       : ((htmlCS.backgroundImage && htmlCS.backgroundImage !== 'none') ? htmlCS.backgroundImage : 'none');
 
-    // Slice backdrop into 4 compact tumbling shards (auto-scaled so they have lots of free space to move!)
     const bCols = 2;
     const bRows = 2;
     const rawTileW = vw / bCols;
@@ -195,121 +202,153 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
           tile.style.backgroundRepeat = 'no-repeat';
         }
         tile.style.border = '1px solid rgba(10,10,10,0.08)';
-        tile.style.borderRadius = '12px';
+        tile.style.borderRadius = '14px';
+        tile.style.opacity = '0.78';
         bgSlabs.push({
           el: tile,
           zIndex: 1,
           rect: { left: c * rawTileW, top: r * rawTileH, width: rawTileW, height: rawTileH },
-          baseScale: 0.46 // Proportional shrink so background slabs tumble freely instead of wedging!
+          baseScale: 0.42
         });
       }
     }
 
-    // 2) Walk DOM to collect foreground widgets, buttons, text, images, and container panels
+    // 2) Walk DOM to collect foreground widgets, buttons, text, product photos (<figure>/<img>/bg-image), and cards
     const allEls = Array.from(document.body.querySelectorAll('*'));
-    const MAX_FOREGROUND = isNarrow ? 75 : 110;
-    const MAX_CONTAINER_SLABS = 10;
+    const TARGET_MIN_ITEMS = isNarrow ? 34 : 52;
+    const MAX_FOREGROUND = isNarrow ? 55 : 90;
+    const MAX_CONTAINER_SLABS = 8;
 
-    for (const el of allEls) {
-      if (foregroundItems.length >= MAX_FOREGROUND) break;
-      const tag = el.tagName;
-      if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TITLE|BR|WBR|SOURCE|TRACK|PARAM|COL|COLGROUP)$/i.test(tag)) continue;
-      if (el.id === '__agy_stage' || el.id === '__agy_layer' || el.id === '__agy_well') continue;
-      if (el.closest('svg') && tag !== 'SVG') continue;
-      if (hasChosenAncestor(el)) continue;
+    function collectPass(maxY, limit) {
+      for (const el of allEls) {
+        if (foregroundItems.length >= limit) break;
+        if (chosenSet.has(el)) continue;
 
-      const cs = window.getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+        const tag = el.tagName;
+        if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TITLE|BR|WBR|SOURCE|TRACK|PARAM|COL|COLGROUP)$/i.test(tag)) continue;
+        if (el.id === '__agy_stage' || el.id === '__agy_layer' || el.id === '__agy_well') continue;
+        if (el.closest('svg') && tag !== 'SVG') continue;
+        if (hasChosenAncestor(el)) continue;
 
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 6 || rect.height < 6) continue;
-      if (rect.bottom < -20 || rect.top > vh + 80 || rect.right < -20 || rect.left > vw + 20) continue;
+        const cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
 
-      const isFullScreenWrapper = rect.width > vw * 0.92 && rect.height > vh * 0.6;
-      const childCount = el.children.length;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 6 || rect.height < 6) continue;
+        if (rect.bottom < -20 || rect.top > maxY || rect.right < -20 || rect.left > vw + 20) continue;
 
-      if (ATOMIC_TAGS.has(tag)) {
-        if (!isFullScreenWrapper) {
+        const hasBgImg = cs.backgroundImage && cs.backgroundImage !== 'none';
+        const isRoleImg = el.getAttribute('role') === 'img';
+        const isMedia = MEDIA_TAGS.has(tag) || isRoleImg || (el.children.length === 0 && hasBgImg);
+        const childCount = el.children.length;
+
+        // Capture media & product images (including Apple's large hero <figure> elements — auto-scaler will shrink them!)
+        if (isMedia) {
+          // Skip giant empty wrapper <figure> that has no image/text/bg
+          if (tag === 'FIGURE' && !hasBgImg && !el.querySelector('img,svg,canvas,video') && !(el.innerText || '').trim()) {
+            continue;
+          }
           chosenSet.add(el);
-          foregroundItems.push({ el, snap: copyEssentialStyles(el, cs, rect), zIndex: 20 });
+          const snap = copyEssentialStyles(el, cs, rect);
+          const fromBelow = rect.top > vh - 10;
+          foregroundItems.push({ el, snap, zIndex: 12, isMedia: true, fromBelow });
+          continue;
         }
-        continue;
-      }
 
-      if (isFullScreenWrapper) continue;
+        const isFullScreenWrapper = rect.width > vw * 0.92 && rect.height > vh * 0.58;
+        if (isFullScreenWrapper) continue;
 
-      // Capture styled containers (cards/navbars/search boxes) as background shards in CAT_BG
-      if (childCount > 0 && hasVisualBox(cs) && bgSlabs.length < 4 + MAX_CONTAINER_SLABS) {
-        if (rect.width >= 44 && rect.height >= 26 && rect.width <= vw * 0.92 && rect.height <= vh * 0.5) {
-          const slab = document.createElement('div');
-          slab.style.backgroundColor = cs.backgroundColor;
-          slab.style.backgroundImage = cs.backgroundImage;
-          slab.style.backgroundSize = cs.backgroundSize;
-          slab.style.backgroundPosition = cs.backgroundPosition;
-          slab.style.borderTop = cs.borderTop;
-          slab.style.borderRight = cs.borderRight;
-          slab.style.borderBottom = cs.borderBottom;
-          slab.style.borderLeft = cs.borderLeft;
-          slab.style.borderRadius = cs.borderRadius;
-          slab.style.boxShadow = cs.boxShadow;
-          slab.style.opacity = cs.opacity;
-          bgSlabs.push({
-            el: slab,
-            zIndex: 5,
-            rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-            baseScale: 0.62
-          });
-        }
-        continue;
-      }
-
-      const hasBlockDescendants = el.querySelectorAll('div,section,article,header,footer,nav,ul,ol,table,form,img,video,iframe,button,input,textarea,select,svg').length > 0;
-      if (!hasBlockDescendants && LEAF_CANDIDATES.has(tag)) {
-        const text = (el.innerText || el.textContent || '').trim();
-        if (text.length > 0 || hasVisualBox(cs)) {
+        if (ATOMIC_TAGS.has(tag)) {
           chosenSet.add(el);
-          foregroundItems.push({ el, snap: copyEssentialStyles(el, cs, rect), zIndex: 20 });
+          const snap = copyEssentialStyles(el, cs, rect);
+          const fromBelow = rect.top > vh - 10;
+          foregroundItems.push({ el, snap, zIndex: 25, isMedia: false, fromBelow });
+          continue;
+        }
+
+        // Capture styled containers (cards/navbars/search boxes) from first screen as background shards in CAT_BG
+        if (rect.top <= vh + 40 && childCount > 0 && hasVisualBox(cs) && bgSlabs.length < 4 + MAX_CONTAINER_SLABS) {
+          if (rect.width >= 44 && rect.height >= 26 && rect.width <= vw * 0.92 && rect.height <= vh * 0.5) {
+            const slab = document.createElement('div');
+            slab.style.backgroundColor = cs.backgroundColor;
+            slab.style.backgroundImage = cs.backgroundImage;
+            slab.style.backgroundSize = cs.backgroundSize;
+            slab.style.backgroundPosition = cs.backgroundPosition;
+            slab.style.borderTop = cs.borderTop;
+            slab.style.borderRight = cs.borderRight;
+            slab.style.borderBottom = cs.borderBottom;
+            slab.style.borderLeft = cs.borderLeft;
+            slab.style.borderRadius = cs.borderRadius;
+            slab.style.boxShadow = cs.boxShadow;
+            slab.style.opacity = '0.85';
+            bgSlabs.push({
+              el: slab,
+              zIndex: 5,
+              rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+              baseScale: 0.56
+            });
+          }
+          continue;
+        }
+
+        const hasBlockDescendants = el.querySelectorAll('div,section,article,header,footer,nav,ul,ol,table,form,img,figure,video,iframe,button,input,textarea,select,svg').length > 0;
+        if (!hasBlockDescendants && LEAF_CANDIDATES.has(tag)) {
+          const text = (el.innerText || el.textContent || '').trim();
+          if (text.length > 0 || hasVisualBox(cs)) {
+            chosenSet.add(el);
+            const snap = copyEssentialStyles(el, cs, rect);
+            const fromBelow = rect.top > vh - 10;
+            foregroundItems.push({ el, snap, zIndex: 25, isMedia: false, fromBelow });
+          }
         }
       }
     }
 
+    // Pass A: First screen (exact original positions)
+    collectPass(vh + 80, MAX_FOREGROUND);
+
+    // Pass B: If the first screen is sparse (e.g. Apple.com hero layout), pull more sections from below
+    // and rain them in from the top of the viewport!
+    if (foregroundItems.length < TARGET_MIN_ITEMS) {
+      collectPass(MAX_SCAN_Y, TARGET_MIN_ITEMS);
+    }
+
     // 3) Proportional Auto-Scaling Calculation (per-element cap + global density budget)
-    // Ensures NO component is too large to tumble/rotate and the viewport always has >60% free air!
-    const maxElemW = vw * (isNarrow ? 0.52 : 0.38);
-    const maxElemH = vh * (isNarrow ? 0.22 : 0.26);
+    const maxElemW = vw * (isNarrow ? 0.48 : 0.36);
+    const maxElemH = vh * (isNarrow ? 0.22 : 0.25);
 
     let totalFgArea = 0;
     for (const item of foregroundItems) {
       const r = item.snap.rect;
-      const s = Math.min(1, maxElemW / r.width, maxElemH / r.height);
-      item.scale = Math.max(0.32, s);
+      const capW = item.isMedia ? vw * (isNarrow ? 0.44 : 0.32) : maxElemW;
+      const capH = item.isMedia ? vh * (isNarrow ? 0.20 : 0.24) : maxElemH;
+      const s = Math.min(1, capW / r.width, capH / r.height);
+      item.scale = Math.max(0.24, s);
       totalFgArea += (r.width * item.scale) * (r.height * item.scale);
     }
 
-    // Global crowd-control proportional shrink if total foreground area > 34% of viewport
     const maxTotalFgArea = viewportArea * 0.34;
     if (totalFgArea > maxTotalFgArea && totalFgArea > 0) {
       const crowdFactor = Math.max(0.45, Math.sqrt(maxTotalFgArea / totalFgArea));
       for (const item of foregroundItems) {
-        item.scale = Math.max(0.28, item.scale * crowdFactor);
+        item.scale = Math.max(0.22, item.scale * crowdFactor);
       }
     }
 
-    // Same proportional scaling for background shards so they never jam either
-    const maxBgW = vw * 0.42;
-    const maxBgH = vh * 0.28;
+    const maxBgW = vw * 0.40;
+    const maxBgH = vh * 0.26;
     let totalBgArea = 0;
     for (const slab of bgSlabs) {
       const r = slab.rect;
-      const s = Math.min(slab.baseScale || 0.55, maxBgW / r.width, maxBgH / r.height);
-      slab.scale = Math.max(0.26, s);
+      const s = Math.min(slab.baseScale || 0.5, maxBgW / r.width, maxBgH / r.height);
+      slab.scale = Math.max(0.24, s);
       totalBgArea += (r.width * slab.scale) * (r.height * slab.scale);
     }
-    const maxTotalBgArea = viewportArea * 0.32;
+    const maxTotalBgArea = viewportArea * 0.28;
     if (totalBgArea > maxTotalBgArea && totalBgArea > 0) {
       const bgCrowd = Math.max(0.45, Math.sqrt(maxTotalBgArea / totalBgArea));
       for (const slab of bgSlabs) {
-        slab.scale = Math.max(0.22, slab.scale * bgCrowd);
+        slab.scale = Math.max(0.20, slab.scale * bgCrowd);
       }
     }
 
@@ -355,16 +394,26 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     buildWalls(vw, vh);
 
     const dynamicPairs = [];
+    let belowSpawnIdx = 0;
 
-    function addPhysicsPiece(el, rect, scale, zIndex, isBg) {
+    function addPhysicsPiece(el, rect, scale, zIndex, isBg, fromBelow) {
       const visW = rect.width * scale;
       const visH = rect.height * scale;
       const physW = Math.max(16, visW);
       const physH = Math.max(16, visH);
 
-      const pad = 6;
-      const cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, rect.left + rect.width / 2));
-      const cy = Math.max(physH / 2 + pad, Math.min(vh - physH / 2 - pad, rect.top + rect.height / 2));
+      const pad = 8;
+      let cx, cy;
+      if (fromBelow) {
+        // Distribute below-the-fold elements cleanly across the upper half so they rain down!
+        const colSlot = (belowSpawnIdx % 3) + 0.5;
+        cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, (vw / 3) * colSlot + (Math.random() - 0.5) * 40));
+        cy = Math.max(physH / 2 + 56, Math.min(vh * 0.55, 64 + Math.floor(belowSpawnIdx / 3) * 44 + Math.random() * 20));
+        belowSpawnIdx++;
+      } else {
+        cx = Math.max(physW / 2 + pad, Math.min(vw - physW / 2 - pad, rect.left + rect.width / 2));
+        cy = Math.max(physH / 2 + pad, Math.min(vh - physH / 2 - pad, rect.top + rect.height / 2));
+      }
 
       el.style.position = 'fixed';
       el.style.left = '0px';
@@ -398,11 +447,10 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
         }
       });
 
-      // Lively initial tumble & dispersion so stacked items separate smoothly
       Body.setAngularVelocity(body, (Math.random() - 0.5) * (isBg ? 0.04 : 0.09));
       Body.setVelocity(body, {
-        x: (Math.random() - 0.5) * 3.2,
-        y: (Math.random() - 0.3) * 2.0
+        x: (Math.random() - 0.5) * 3.4,
+        y: (Math.random() - 0.25) * 2.2
       });
 
       World.add(world, body);
@@ -416,16 +464,16 @@ export const PHYSICS_SCRIPT = String.raw`(function () {
     }
 
     for (const slab of bgSlabs) {
-      addPhysicsPiece(slab.el, slab.rect, slab.scale, slab.zIndex, true);
+      addPhysicsPiece(slab.el, slab.rect, slab.scale, slab.zIndex, true, false);
     }
 
     for (const item of foregroundItems) {
-      const { el, snap, zIndex, scale } = item;
+      const { el, snap, zIndex, scale, fromBelow } = item;
       for (const [k, v] of Object.entries(snap)) {
         if (k === 'rect') continue;
         try { el.style[k] = v; } catch (_) {}
       }
-      addPhysicsPiece(el, snap.rect, scale, zIndex, false);
+      addPhysicsPiece(el, snap.rect, scale, zIndex, false, fromBelow);
     }
 
     // 6) Interaction Layer: Click = Random 4-way Gravity Flip, Drag = Gravity Center Attractor
