@@ -6,6 +6,11 @@ const MATTER_CDNS = [
   'https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.20.0/matter.min.js'
 ];
 
+const USER_AGENTS = [
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+];
+
 function isPrivateHost(hostname) {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
@@ -78,7 +83,44 @@ function escapeAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-async function handleProxy(request, origin) {
+async function fetchUpstreamWithRetry(href) {
+  let lastRes = null;
+  let lastErr = null;
+
+  for (let i = 0; i < USER_AGENTS.length; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const res = await fetch(href, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': USER_AGENTS[i],
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-TW,zh-HK;q=0.9,zh;q=0.8,en-US;q=0.7,en;q=0.6',
+          'Upgrade-Insecure-Requests': '1',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'none'
+        }
+      });
+      clearTimeout(timer);
+      lastRes = res;
+      if (res.ok) return { res, err: null };
+      // Only retry with alternate UA if rate-limited or bot-blocked
+      if (res.status !== 429 && res.status !== 403) {
+        return { res, err: null };
+      }
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+    }
+  }
+  return { res: lastRes, err: lastErr };
+}
+
+async function handleProxy(request, origin, ctx) {
   const reqUrl = new URL(request.url);
   const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
   if (!rawTarget) {
@@ -104,31 +146,31 @@ async function handleProxy(request, origin) {
     return jsonError(403, 'PRIVATE_HOST', '無法存取內部或本機位址');
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  // Edge cache lookup (prevents repeated upstream hits & 429 rate limits!)
+  const cache = caches.default;
+  const cacheKey = new Request(
+    `${origin}/__agy_cache_v3?url=${encodeURIComponent(targetUrl.href)}`,
+    { method: 'GET' }
+  );
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    return cached;
+  }
 
-  let upstream;
-  try {
-    upstream = await fetch(targetUrl.href, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7'
-      }
-    });
-  } catch (err) {
-    clearTimeout(timer);
+  const { res: upstream, err } = await fetchUpstreamWithRetry(targetUrl.href);
+
+  if (!upstream) {
     const isTimeout = err && err.name === 'AbortError';
     return jsonError(504, isTimeout ? 'TIMEOUT' : 'FETCH_ERROR', isTimeout ? '連線逾時' : '無法連線至目標網站');
-  } finally {
-    clearTimeout(timer);
   }
 
   if (!upstream.ok) {
+    if (upstream.status === 429) {
+      return jsonError(429, 'RATE_LIMITED', 'HTTP 429 (目標網站頻率限制)');
+    }
+    if (upstream.status === 403) {
+      return jsonError(403, 'BLOCKED', 'HTTP 403 (目標網站開啟防爬蟲保護)');
+    }
     return jsonError(upstream.status === 404 ? 404 : 502, 'UPSTREAM_ERROR', `HTTP ${upstream.status}`);
   }
 
@@ -165,7 +207,7 @@ async function handleProxy(request, origin) {
   </style>`;
 
   const baseTag = `<base href="${escapeAttr(finalUrl)}" target="_self">`;
-  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=2"></script>`;
+  const scriptsInject = `<script src="${escapeAttr(origin)}/__agy_matter.js"></script><script src="${escapeAttr(origin)}/__agy_physics.js?v=3"></script>`;
 
   let headInjected = false;
   let bodyInjected = false;
@@ -231,20 +273,39 @@ async function handleProxy(request, origin) {
       }
     });
 
-  return rewriter.transform(
+  const rewrittenRes = rewriter.transform(
     new Response(rawHtml, {
       status: 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
+        'cache-control': 'public, max-age=900',
         'x-agy-final-url': finalUrl
       }
     })
   );
+
+  // Buffer cleanly so we can store in Edge Cache without stream lock issues
+  const finalHtml = await rewrittenRes.text();
+  const outRes = new Response(finalHtml, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=900',
+      'x-agy-final-url': finalUrl
+    }
+  });
+
+  if (ctx && ctx.waitUntil) {
+    ctx.waitUntil(cache.put(cacheKey, outRes.clone()));
+  } else {
+    await cache.put(cacheKey, outRes.clone());
+  }
+
+  return outRes;
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname, origin } = url;
 
@@ -273,11 +334,11 @@ export default {
     }
 
     if (pathname === '/api/proxy') {
-      return handleProxy(request, origin);
+      return handleProxy(request, origin, ctx);
     }
 
     if (pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 2 }), {
+      return new Response(JSON.stringify({ ok: true, service: 'agy-wusper', v: 3 }), {
         headers: { 'content-type': 'application/json; charset=utf-8' }
       });
     }
